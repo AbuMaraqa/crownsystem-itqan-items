@@ -151,21 +151,13 @@ class ProductionOrderCostingTest extends TestCase
         $this->assertSame(ProductionOrderStatus::IN_PROGRESS, $order->status);
         $this->assertSame(SalesOrderStatus::PREPARING, $salesOrder->refresh()->status);
 
-        $order = $service->complete($order);
-        $this->assertSame(ProductionOrderStatus::COMPLETED, $order->status);
-        $this->assertNotNull($order->completed_at);
-        $this->assertFalse($order->canBeEdited());
-
+        // الترحيل يحرّك المخزون، فيُرفض بلا مستودع ولا صنف منتج (المسار الكامل في ProductionOrderPagesTest).
         try {
-            $service->update($order, ['currency_id' => $order->currency_id]);
-            $this->fail('A completed production order was updated.');
+            $service->complete($order);
+            $this->fail('A production order without a warehouse and produced items was posted.');
         } catch (DomainException) {
-            $this->addToAssertionCount(1);
+            $this->assertSame(ProductionOrderStatus::IN_PROGRESS, $order->refresh()->status);
         }
-
-        $order = $service->reopen($order);
-        $this->assertSame(ProductionOrderStatus::IN_PROGRESS, $order->status);
-        $this->assertNull($order->completed_at);
     }
 
     public function test_empty_order_cannot_be_completed_and_cancelled_sales_order_cannot_be_produced(): void
@@ -211,7 +203,11 @@ class ProductionOrderCostingTest extends TestCase
         $this->assertSame(360.0, (float) $order->materials_cost);
     }
 
-    public function test_a_price_group_line_becomes_one_material_per_colour_at_its_cost_per_kg(): void
+    /**
+     * سطر مجموعة السعر في طلبية البيع يبقى سطر مجموعة في الإنتاج (كجدول الطلبيات): وزنه الفعلي
+     * على المجموعة بتكلفة كيلوها، وقطعه ألوانه كما هي.
+     */
+    public function test_a_price_group_line_stays_one_group_line_with_its_colours_at_the_group_cost_per_kg(): void
     {
         $this->actingAs(User::factory()->create());
         ['white' => $white, 'whiteW45' => $w45, 'whiteW60' => $w60] = $this->alpineGroups();
@@ -224,11 +220,19 @@ class ProductionOrderCostingTest extends TestCase
 
         $materials = app(ProductionOrderService::class)->linesFromSalesOrder($salesOrder->refresh())['materials'];
 
-        $this->assertCount(2, $materials);
-        $this->assertSame([$w45->id, $w60->id], array_column($materials, 'product_id'));
-        $this->assertSame([22.2222, 17.7778], array_column($materials, 'weight'));
-        $this->assertSame([4.5, 4.5], array_column($materials, 'unit_cost'));
-        $this->assertSame(['weight', 'weight'], array_column($materials, 'pricing_type'));
+        $this->assertCount(1, $materials);
+        $this->assertNull($materials[0]['product_id']);
+        $this->assertSame($white->id, $materials[0]['category_finish_id']);
+        $this->assertSame(40.0, $materials[0]['actual_weight']);
+        $this->assertSame(4.5, $materials[0]['unit_cost']);
+        $this->assertSame([$w45->id, $w60->id], array_column($materials[0]['pieces'], 'product_id'));
+
+        // محفوظاً: 40 كغم × 4.5 = 180، والقطع معه.
+        $order = app(ProductionOrderService::class)->create(['sales_order_id' => $salesOrder->id, 'materials' => $materials]);
+        $material = $order->materials()->sole();
+        $this->assertSame(40.0, (float) $material->weight);
+        $this->assertSame(180.0, (float) $material->total_cost);
+        $this->assertSame(2, $material->pieces()->count());
     }
 
     public function test_a_sales_order_in_another_currency_is_costed_in_the_base_currency(): void

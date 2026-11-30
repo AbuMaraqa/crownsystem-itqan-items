@@ -89,6 +89,11 @@ export interface GridConfig {
     barcode?: boolean;
     /** The old "Category" tab (a plain category header). Default false: price groups come from the one search. */
     groups?: boolean;
+    /**
+     * A weight line without an actual weight is priced by the calculated weight of its pieces (default
+     * false: zero, the owner's rule for trade documents). Production orders: what leaves the warehouse.
+     */
+    calculatedWeight?: boolean;
 }
 
 /** The document fields the grid reads for prices, stock and totals. */

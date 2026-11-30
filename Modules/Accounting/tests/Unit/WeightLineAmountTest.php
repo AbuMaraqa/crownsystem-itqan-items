@@ -102,7 +102,9 @@ class WeightLineAmountTest extends TestCase
         $grid = file_get_contents(module_path('Accounting', 'resources/js/Pages/parts/items-grid/useItemsGrid.ts'));
 
         $this->assertStringContainsString('weight_factor: item.weight_factor ?? 0,', $grid);
-        $this->assertStringContainsString('quantity = actual > 0 ? actual : hasPieces ? 0 : quantity;', $grid);
+        // صفر بلا وزن فعلي في مستندات البيع والشراء؛ أمر الإنتاج وحده (calculatedWeight) يأخذ وزن القطع.
+        $this->assertStringContainsString('quantity = actual > 0 ? actual : hasPieces ? (config.value.calculatedWeight ? totalWeight : 0) : quantity;', $grid);
+        $this->assertStringContainsString('calculatedWeight: Boolean(source.calculatedWeight),', $grid);
         $this->assertStringContainsString('if (!(actual > 0) && num(row.weight_factor) > 0) quantity = round4(totalWeight * num(row.weight_factor));', $grid);
         $this->assertSame('الوزن الفعلي فارغ', json_decode(file_get_contents(module_path('Accounting', 'Lang/ar.json')), true)['Actual weight is empty']);
     }

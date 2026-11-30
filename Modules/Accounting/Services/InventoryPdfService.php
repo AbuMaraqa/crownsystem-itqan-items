@@ -72,8 +72,9 @@ class InventoryPdfService extends PdfService
             ->select($products.'.*')
             ->selectRaw('balances.quantity as stock_on_hand, balances.weight as stock_weight')
             ->when($priceGroupId, fn ($q) => $q->where($products.'.category_finish_id', $priceGroupId))
+            // كل مجموعة سعر معاً، ثم ترتيب بنية الاصناف (Product::scopeCatalogOrder).
             ->orderBy($products.'.category_finish_id')
-            ->orderBy($products.'.barcode');
+            ->catalogOrder();
 
         StockStatus::applyFilter($query, $status);
 
@@ -145,7 +146,7 @@ class InventoryPdfService extends PdfService
             ->with(['translations', 'media'])
             ->whereIn('id', $productIds)
             ->get()
-            ->sortBy(fn (Product $product) => optional($byProduct->get($product->id)?->first()?->location)->code.'|'.$product->barcode)
+            ->sortBy(fn (Product $product) => optional($byProduct->get($product->id)?->first()?->location)->code.'|'.$product->sku)
             ->map(function (Product $product) use ($byProduct, $locationId) {
                 $placement = $byProduct->get($product->id)?->first(fn ($p) => $locationId ? $p->location_id === $locationId : $p->is_primary)
                     ?? $byProduct->get($product->id)?->first();

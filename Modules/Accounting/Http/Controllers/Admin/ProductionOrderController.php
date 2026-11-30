@@ -14,6 +14,7 @@ use Inertia\Response;
 use Modules\Accounting\Entities\ProductionOrder;
 use Modules\Accounting\Entities\ProductionOrderLabor;
 use Modules\Accounting\Entities\ProductionOrderMaterial;
+use Modules\Accounting\Entities\ProductionOrderOutput;
 use Modules\Accounting\Entities\ProductionOrderServiceLine;
 use Modules\Accounting\Entities\Warehouse;
 use Modules\Accounting\Enums\LaborRateBasis;
@@ -35,13 +36,14 @@ use Modules\Core\Support\RecordInfo;
 use Modules\Core\Support\UserCellData;
 use Modules\Items\Enums\ServiceCostSource;
 use Modules\Items\Enums\ServicePricingBasis;
+use Modules\Items\Support\PriceGroupSearch;
 use Modules\Items\Support\ProductSearch;
 use Spatie\QueryBuilder\AllowedFilter;
 
 /**
- * أوامر الإنتاج: أمر ينفذ طلبية بيع، ببنود تكلفة من ثلاثة انواع (اصناف، أجور، خدمات)، ومراحله
- * مسودة ← قيد الإنتاج ← مكتمل (يُعاد فتحه) او ملغى. الحساب والقواعد كلها في
- * ProductionOrderService و ProductionCost؛ الصفحة تعرض معاينة التكلفة من نقطة cost-preview.
+ * أوامر الإنتاج (كاتقان): اصناف مدخلة، أجور وخدمات، واصناف منتجة؛ ومراحله مسودة ← قيد الإنتاج ←
+ * مرحّل (يحرّك المخزون، ويُعاد فتحه) او ملغى. الحساب والقواعد كلها في ProductionOrderService
+ * و ProductionCost؛ الصفحة تعرض معاينة التكلفة من نقطة cost-preview.
  */
 class ProductionOrderController extends Controller
 {
@@ -56,7 +58,7 @@ class ProductionOrderController extends Controller
     {
         return Inertia::render('Accounting/ProductionOrder/Index', [
             'table' => AdminTable::for($this->orders->tableQuery())
-                ->search(['reference_no'], null)
+                ->search()
                 ->filters(
                     AdminFilter::exact('status'),
                     AdminFilter::text('reference_no'),
@@ -110,6 +112,7 @@ class ProductionOrderController extends Controller
             'materials' => [],
             'labor' => [],
             'services' => [],
+            'outputs' => [],
         ];
         $context = ['sales_order' => null, 'client_label' => null, 'sales_amount' => 0];
 
@@ -119,7 +122,7 @@ class ProductionOrderController extends Controller
                 'currency_id' => $defaults['currency_id'],
                 'warehouse_id' => $defaults['warehouse_id'],
                 'due_date' => $defaults['due_date'],
-                'materials' => $this->formLines($defaults['materials']),
+                'materials' => $this->materialRows($defaults['materials']),
                 'services' => $this->formLines($defaults['services']),
             ]);
             $context = ['sales_order' => $defaults['sales_order'], 'client_label' => $defaults['client_label'], 'sales_amount' => $defaults['sales_amount']];
@@ -240,7 +243,7 @@ class ProductionOrderController extends Controller
      */
     public function costPreview(Request $request): JsonResponse
     {
-        $preview = $this->service->costPreview($request->only(['materials', 'labor', 'services', 'produced_quantity', 'sales_order_id']));
+        $preview = $this->service->costPreview($request->only(['materials', 'labor', 'services', 'outputs', 'produced_quantity', 'sales_order_id']));
 
         return response()->json($preview);
     }
@@ -258,7 +261,7 @@ class ProductionOrderController extends Controller
         $defaults = $this->service->salesOrderDefaults($request->query('sales_order_id'));
 
         if ($defaults) {
-            $defaults['materials'] = $this->formLines($defaults['materials']);
+            $defaults['materials'] = $this->materialRows($defaults['materials']);
             $defaults['services'] = $this->formLines($defaults['services']);
         }
 
@@ -370,16 +373,21 @@ class ProductionOrderController extends Controller
             'currency_id' => $order->currency_id,
             'produced_quantity' => Number::clean($order->produced_quantity),
             'notes' => $order->notes,
-            'materials' => $order->materials->map(fn (ProductionOrderMaterial $line): array => [
+            'materials' => $this->materialRows($order->materials->map(fn (ProductionOrderMaterial $line): array => [
+                'id' => $line->id,
                 'sales_order_item_id' => $line->sales_order_item_id,
                 'product_id' => $line->product_id,
-                'product_label' => $line->product_id ? ProductSearch::label($line->product_id) : null,
+                'category_finish_id' => $line->category_finish_id,
                 'description' => $line->description,
                 'pricing_type' => $line->pricing_type,
-                'quantity' => Number::clean($line->quantity),
-                'weight' => Number::clean($line->weight),
-                'unit_cost' => Number::clean($line->unit_cost),
-            ])->values()->all(),
+                'quantity' => $line->quantity,
+                'weight' => $line->weight,
+                'actual_weight' => $line->actual_weight,
+                'total_weight' => $line->total_weight,
+                'unit_cost' => $line->unit_cost,
+                'total_cost' => $line->total_cost,
+                'pieces' => $line->pieces->map(fn ($piece): array => $piece->only(['id', 'product_id', 'barcode', 'description', 'piece_count', 'piece_length', 'weight_per_meter', 'total_weight']))->all(),
+            ])->all()),
             'labor' => $order->labor->map(fn (ProductionOrderLabor $line): array => [
                 'worker_id' => $line->worker_id,
                 'worker_label' => $line->worker?->name,
@@ -406,6 +414,14 @@ class ProductionOrderController extends Controller
                 'received_date' => $line->received_date?->toDateString(),
                 'notes' => $line->notes,
             ])->values()->all(),
+            'outputs' => $order->outputs->map(fn (ProductionOrderOutput $line): array => [
+                'product_id' => $line->product_id,
+                'product_label' => $line->product_id ? ProductSearch::label($line->product_id) : null,
+                'description' => $line->description,
+                'pricing_type' => $line->pricing_type,
+                'quantity' => Number::clean($line->quantity),
+                'weight' => Number::clean($line->weight),
+            ])->values()->all(),
         ];
     }
 
@@ -416,6 +432,72 @@ class ProductionOrderController extends Controller
      * @param  array<int, array<string, mixed>>  $lines
      * @return list<array<string, mixed>>
      */
+    /**
+     * اصناف الأمر بصفوف جدول الاصناف الموحد (ItemsGrid.vue)، كسطور الطلبيات: صنف، او سطر مجموعة سعر
+     * باسمه «التصنيف — اللون» وتحته قطعه. صنف الوزن بلا مجموعة كميته كيلوغراماته؛ السطر القديم
+     * (كميته قطع ووزنه منفصل) يُعرض وزنه وزناً فعلياً فلا يضيع.
+     *
+     * @param  array<int, array<string, mixed>>  $lines
+     * @return list<array<string, mixed>>
+     */
+    private function materialRows(array $lines): array
+    {
+        $lines = array_values($lines);
+        $productIds = collect($lines)->pluck('product_id')
+            ->merge(collect($lines)->flatMap(fn (array $line) => array_column($line['pieces'] ?? [], 'product_id')))
+            ->filter()->map(fn ($id): int => (int) $id)->unique()->values()->all();
+        $labels = ProductSearch::labels($productIds);
+        $groupLabels = PriceGroupSearch::labels(collect($lines)->filter(fn (array $line) => blank($line['product_id'] ?? null))->pluck('category_finish_id')->filter()->all());
+        $money = fn ($value): string => number_format((float) $value, 4, '.', '');
+
+        return array_map(function (array $line, int $index) use ($labels, $groupLabels, $money): array {
+            $groupId = blank($line['product_id'] ?? null) && filled($line['category_finish_id'] ?? null) ? (int) $line['category_finish_id'] : null;
+            $label = $groupId
+                ? ($groupLabels[$groupId] ?? (string) ($line['description'] ?? ''))
+                : (filled($line['product_id'] ?? null) ? ($labels[(int) $line['product_id']] ?? ProductSearch::label((int) $line['product_id'])) : (string) ($line['description'] ?? ''));
+            $pricingType = $groupId ? 'weight' : (($line['pricing_type'] ?? 'simple') === 'weight' ? 'weight' : 'simple');
+            $quantity = (float) ($line['quantity'] ?? 0);
+            $weight = (float) ($line['weight'] ?? 0);
+            $actual = (float) ($line['actual_weight'] ?? 0);
+
+            if (! $groupId && $pricingType === 'weight' && $actual <= 0 && $weight > 0 && round($weight, 4) !== round($quantity, 4)) {
+                $actual = $weight;
+            }
+
+            return [
+                '_key' => 'material-'.($line['id'] ?? $index),
+                'row_type' => 'item',
+                'sales_order_item_id' => $line['sales_order_item_id'] ?? null,
+                'product_id' => filled($line['product_id'] ?? null) ? (int) $line['product_id'] : null,
+                'category_finish_id' => $groupId,
+                'product_label' => $label,
+                'product_search' => $label,
+                'pricing_type' => $pricingType,
+                'has_sub_products' => $groupId !== null,
+                'description' => $line['description'] ?? null,
+                'quantity' => $groupId ? 1 : Number::clean($quantity),
+                'actual_weight' => $actual > 0 ? Number::clean($actual) : null,
+                'total_weight' => $money($line['total_weight'] ?? 0),
+                'unit_price' => $money($line['unit_cost'] ?? 0),
+                'discount_mode' => 'rate',
+                'discount_rate' => 0,
+                'discount_amount' => '0.0000',
+                'line_total' => $money($line['total_cost'] ?? 0),
+                'pieces' => array_map(fn (array $piece): array => [
+                    'id' => $piece['id'] ?? null,
+                    'product_id' => (int) $piece['product_id'],
+                    'product_label' => $labels[(int) $piece['product_id']] ?? (string) ($piece['description'] ?? ''),
+                    'barcode' => $piece['barcode'] ?? null,
+                    'description' => $piece['description'] ?? null,
+                    'piece_count' => Number::clean($piece['piece_count'] ?? 0),
+                    'piece_length' => $money($piece['piece_length'] ?? 0),
+                    'weight_per_meter' => $money($piece['weight_per_meter'] ?? 0),
+                    'total_weight' => $money($piece['total_weight'] ?? 0),
+                ], array_values(array_filter($line['pieces'] ?? [], fn ($piece): bool => is_array($piece) && filled($piece['product_id'] ?? null)))),
+            ];
+        }, $lines, array_keys($lines));
+    }
+
     private function formLines(array $lines): array
     {
         return array_values(array_map(fn (array $line): array => [

@@ -108,6 +108,7 @@ class StockBalancesService
             return [
                 'id' => $product->id,
                 'image' => $product->image ?: null,
+                'sku' => $product->sku,
                 'barcode' => $product->barcode,
                 'name' => $product->name,
                 'detail' => $main ? __('Total of :count colours', ['count' => $main['variations']]) : $product->parent?->name,

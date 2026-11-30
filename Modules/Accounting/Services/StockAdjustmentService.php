@@ -229,7 +229,7 @@ class StockAdjustmentService
             ->with('translations')
             ->whereIn('id', $ids)
             ->when($priceGroupId, fn ($query) => $query->where('category_finish_id', $priceGroupId))
-            ->orderBy('barcode')
+            ->catalogOrder()
             ->get();
         $onHand = $levels->levels($products->pluck('id')->all(), $warehouse->id);
 

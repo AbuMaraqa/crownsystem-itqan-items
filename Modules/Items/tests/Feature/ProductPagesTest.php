@@ -159,14 +159,15 @@ class ProductPagesTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Items/Product/Index')
                 ->has('table.data', 2)
-                ->where('table.data.0.id', $old->id)
-                ->where('table.data.1.id', $profile->id)
-                ->where('table.data.1.colours.count', 2)
-                ->where('table.data.1.colours.rows.0.name', 'أبيض')
-                ->where('table.data.1.colours.rows.0.swatch', '#ffffff')
-                ->where('table.data.1.colours.rows.1.active', false)
-                ->where('table.data.0.colours', null)
-                ->missing('table.data.0.sub_items')
+                // ترتيب بنية الاصناف (Product::scopeCatalogOrder): برقم الصنف 00090001 قبل BLT5227.
+                ->where('table.data.0.id', $profile->id)
+                ->where('table.data.1.id', $old->id)
+                ->where('table.data.0.colours.count', 2)
+                ->where('table.data.0.colours.rows.0.name', 'أبيض')
+                ->where('table.data.0.colours.rows.0.swatch', '#ffffff')
+                ->where('table.data.0.colours.rows.1.active', false)
+                ->where('table.data.1.colours', null)
+                ->missing('table.data.1.sub_items')
                 ->has('categories')
                 ->has('finishes'));
 

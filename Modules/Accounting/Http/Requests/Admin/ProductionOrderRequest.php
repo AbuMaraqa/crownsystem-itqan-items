@@ -9,8 +9,8 @@ use Modules\Items\Enums\ServiceCostSource;
 use Modules\Items\Enums\ServicePricingBasis;
 
 /**
- * أمر الإنتاج: الرأس وبنود التكلفة الثلاثة (اصناف، أجور، خدمات). المجاميع وتكلفة الوحدة وقيمة
- * البيع يحسبها ProductionOrderService عند الحفظ؛ هنا الشكل فقط.
+ * أمر الإنتاج: الرأس وبنود التكلفة الثلاثة (اصناف، أجور، خدمات) والاصناف المنتجة. المجاميع
+ * وتكلفة الوحدة وقيمة البيع يحسبها ProductionOrderService عند الحفظ؛ هنا الشكل فقط.
  */
 class ProductionOrderRequest extends FormRequest
 {
@@ -36,12 +36,22 @@ class ProductionOrderRequest extends FormRequest
             'notes' => ['nullable', 'string'],
             'materials' => ['nullable', 'array'],
             'materials.*.sales_order_item_id' => ['nullable', 'integer'],
+            // صفوف جدول الاصناف الموحد (كسطور الطلبيات): الصف الفارغ في آخره يُتجاهل عند الحفظ.
+            'materials.*.row_type' => ['nullable', Rule::in(['item', 'category'])],
             'materials.*.product_id' => ['nullable', 'integer', $products],
-            'materials.*.description' => ['nullable', 'string', 'max:255', 'required_without:materials.*.product_id'],
+            'materials.*.category_finish_id' => ['nullable', 'integer', 'exists:'.config('items.table_prefix').'category_finishes,id'],
+            'materials.*.description' => ['nullable', 'string', 'max:255'],
             'materials.*.pricing_type' => ['nullable', Rule::in(['simple', 'weight'])],
             'materials.*.quantity' => ['nullable', 'numeric', 'min:0'],
             'materials.*.weight' => ['nullable', 'numeric', 'min:0'],
+            'materials.*.actual_weight' => ['nullable', 'numeric', 'min:0'],
             'materials.*.unit_cost' => ['nullable', 'numeric', 'min:0'],
+            'materials.*.unit_price' => ['nullable', 'numeric', 'min:0'],
+            'materials.*.pieces' => ['nullable', 'array'],
+            'materials.*.pieces.*.product_id' => ['nullable', 'integer', $products],
+            'materials.*.pieces.*.piece_count' => ['nullable', 'numeric', 'min:0'],
+            'materials.*.pieces.*.piece_length' => ['nullable', 'numeric', 'min:0'],
+            'materials.*.pieces.*.weight_per_meter' => ['nullable', 'numeric', 'min:0'],
             'labor' => ['nullable', 'array'],
             'labor.*.worker_id' => ['nullable', 'integer', 'exists:users,id'],
             'labor.*.worker_name' => ['nullable', 'string', 'max:255'],
@@ -62,6 +72,12 @@ class ProductionOrderRequest extends FormRequest
             'services.*.sent_date' => ['nullable', 'date'],
             'services.*.received_date' => ['nullable', 'date'],
             'services.*.notes' => ['nullable', 'string', 'max:255'],
+            'outputs' => ['nullable', 'array'],
+            'outputs.*.product_id' => ['required', 'integer', $products],
+            'outputs.*.description' => ['nullable', 'string', 'max:255'],
+            'outputs.*.quantity' => ['required', 'numeric', 'min:0'],
+            'outputs.*.weight' => ['nullable', 'numeric', 'min:0'],
+            'outputs.*.notes' => ['nullable', 'string', 'max:255'],
         ];
     }
 
@@ -94,6 +110,10 @@ class ProductionOrderRequest extends FormRequest
             'services.*.unit_cost' => __('Unit Cost'),
             'services.*.sent_date' => __('Sent Date'),
             'services.*.received_date' => __('Received Date'),
+            'outputs.*.product_id' => __('Item'),
+            'outputs.*.description' => __('Description'),
+            'outputs.*.quantity' => __('Quantity'),
+            'outputs.*.weight' => __('Weight'),
         ];
     }
 }

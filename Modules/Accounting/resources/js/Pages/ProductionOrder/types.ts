@@ -1,16 +1,12 @@
 import type { StatusBadge } from '../parts/statusBadge';
+import type { GridRow } from '../parts/items-grid/types';
 import type { Option } from '../parts/types';
 
-export interface MaterialLine {
-    sales_order_item_id: number | null;
-    product_id: number | null;
-    product_label: string | null;
-    description: string | null;
-    pricing_type: 'simple' | 'weight';
-    quantity: string;
-    weight: string;
-    unit_cost: string;
-}
+/**
+ * An input item: a row of the shared items grid (ItemsGrid.vue), like the lines of sales and purchase
+ * orders — an item, or a price-group line («التصنيف — اللون») with its colours as sub-items.
+ */
+export type MaterialLine = GridRow & { sales_order_item_id?: number | null };
 
 export interface LaborLine {
     worker_id: number | null;
@@ -40,6 +36,16 @@ export interface ServiceLine {
     notes: string | null;
 }
 
+/** A produced item (the «Production» tab): it enters the warehouse on posting with its share of the cost. */
+export interface OutputLine {
+    product_id: number | null;
+    product_label: string | null;
+    description: string | null;
+    pricing_type: 'simple' | 'weight';
+    quantity: string;
+    weight: string;
+}
+
 export interface ProductionOrderForm {
     sales_order_id: number | null;
     order_date: string | null;
@@ -51,6 +57,7 @@ export interface ProductionOrderForm {
     materials: MaterialLine[];
     labor: LaborLine[];
     services: ServiceLine[];
+    outputs: OutputLine[];
 }
 
 /** What the order takes from its sales order: the label, the customer and the sales value. */
@@ -98,20 +105,20 @@ export interface CostSummary {
 
 export interface CostPreview {
     summary: CostSummary;
+    produced_quantity: number;
     materials_weight: number;
-    lines: { materials: number[]; labor: number[]; services: number[] };
+    lines: { materials: number[]; labor: number[]; services: number[]; outputs: number[] };
 }
 
-export const blankMaterial = (): MaterialLine => ({
-    sales_order_item_id: null,
+export const blankOutput = (): OutputLine => ({
     product_id: null,
     product_label: null,
     description: null,
     pricing_type: 'simple',
     quantity: '1',
     weight: '0',
-    unit_cost: '0',
 });
+
 
 export const blankLabor = (): LaborLine => ({
     worker_id: null,

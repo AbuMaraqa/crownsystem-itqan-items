@@ -168,6 +168,7 @@ export function useItemsGrid(rows: Ref<GridRow[]>, configSource: () => GridConfi
             showLength: Boolean(source.showLength),
             barcode: source.barcode ?? source.editable,
             groups: source.groups ?? false,
+            calculatedWeight: Boolean(source.calculatedWeight),
         };
     });
 
@@ -332,7 +333,7 @@ export function useItemsGrid(rows: Ref<GridRow[]>, configSource: () => GridConfi
             let quantity = row.quantity === null || row.quantity === '' ? 1 : num(row.quantity);
 
             if (isWeight) {
-                quantity = actual > 0 ? actual : hasPieces ? 0 : quantity;
+                quantity = actual > 0 ? actual : hasPieces ? (config.value.calculatedWeight ? totalWeight : 0) : quantity;
 
                 if (!(actual > 0) && num(row.weight_factor) > 0) quantity = round4(totalWeight * num(row.weight_factor));
             }
