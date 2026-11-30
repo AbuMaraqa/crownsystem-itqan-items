@@ -198,6 +198,8 @@ export interface GroupPayload {
     label: string;
     unit_price: string;
     pricing_type: PricingType;
+    /** The top category (ألمنيوم): the group line goes under its header (one shape for every search). */
+    category?: { id: number; label: string } | null;
 }
 
 

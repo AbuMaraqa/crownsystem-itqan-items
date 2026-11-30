@@ -982,8 +982,54 @@ export function useItemsGrid(rows: Ref<GridRow[]>, configSource: () => GridConfi
         if (!group || rows.value[rowIndex]?.category_finish_id !== option.id) return;
 
         row.unit_price = group.unit_price ?? '0.0000';
+        const at = placeUnderCategory(rowIndex, group.category);
         await nextTick();
-        openSubItems(rowIndex);
+        openSubItems(at);
+    }
+
+    /**
+     * One search, one shape: a price-group line always sits under the header of its top category
+     * (ألمنيوم ← الوبين — كريم ← زاوية 3 سم), as when the category is picked first. The line joins
+     * that header if the document has it, or a new header is added above it. Returns where the line is.
+     */
+    function placeUnderCategory(rowIndex: number, category: GroupPayload['category']): number {
+        const row = rows.value[rowIndex];
+
+        if (!config.value.editable || !category || !row || row.category_id) return rowIndex;
+
+        const headerIndex = rows.value.findIndex((other) => other.row_type === 'category' && Number(other.category_id) === Number(category.id));
+        rows.value.splice(rowIndex, 1);
+        let target: number;
+
+        if (headerIndex === -1) {
+            const insertAt = Math.min(rowIndex, rows.value.length);
+            rows.value.splice(
+                insertAt,
+                0,
+                normalizeRow({
+                    row_type: 'category',
+                    category_id: category.id,
+                    category_label: category.label,
+                    product_label: category.label,
+                    product_search: category.label,
+                    pricing_type: 'simple',
+                    quantity: null,
+                    unit_price: '0.0000',
+                    line_total: '0.0000',
+                    pieces: [],
+                }),
+            );
+            target = insertAt + 1;
+        } else {
+            const header = headerIndex > rowIndex ? headerIndex - 1 : headerIndex;
+            target = header + 1 + groupCount(header);
+        }
+
+        row.category_id = category.id;
+        row.category_label = category.label;
+        rows.value.splice(target, 0, row);
+
+        return target;
     }
 
     /** The fields of a price-group line. */
@@ -1015,7 +1061,9 @@ export function useItemsGrid(rows: Ref<GridRow[]>, configSource: () => GridConfi
     function placeInGroup(rowIndex: number, product: ProductPayload, pieceCount: number | string = 1): number {
         const row = rows.value[rowIndex];
         const group = product.group!;
-        const sameGroup = (other: GridRow): boolean => (other.category_id ?? null) === (row.category_id ?? null);
+        // The header it belongs to: the row's own, else its top category's (placeUnderCategory).
+        const header = row.category_id ?? group.category?.id ?? null;
+        const sameGroup = (other: GridRow): boolean => (other.category_id ?? null) === header;
 
         let target = rows.value.findIndex(
             (other, index) => index !== rowIndex && isItem(other) && !other.product_id && Number(other.category_finish_id) === Number(group.id) && sameGroup(other),
@@ -1023,7 +1071,7 @@ export function useItemsGrid(rows: Ref<GridRow[]>, configSource: () => GridConfi
 
         if (target === -1) {
             Object.assign(row, groupLine(group.id, group.label, group.unit_price ?? '0.0000'));
-            target = rowIndex;
+            target = placeUnderCategory(rowIndex, group.category);
         } else {
             rows.value.splice(rowIndex, 1);
 

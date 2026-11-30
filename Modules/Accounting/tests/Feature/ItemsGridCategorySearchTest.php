@@ -89,4 +89,22 @@ class ItemsGridCategorySearchTest extends TestCase
         $this->assertSame([], collect($results)->where('kind', 'category')->all());
         $this->assertSame([$item->id], collect($results)->pluck('id')->all());
     }
+
+    /**
+     * بحث موحد: اختيار لون مقطع مباشرة يضعه تحت رأس تصنيفه الأعلى كما لو اختير التصنيف اولاً
+     * (ألمنيوم ← الوبين — كريم ← زاوية 3 سم)، فالمجموعة تُرسل تصنيفها الأعلى.
+     */
+    public function test_a_price_group_carries_its_top_category_for_the_header(): void
+    {
+        $aluminium = $this->category('ألمنيوم');
+        $brand = $this->category('الوبين');
+        $brand->update(['parent_id' => $aluminium->id]);
+        $group = \Modules\Items\Entities\CategoryFinish::create(['category_id' => $brand->id, 'finish_id' => \Modules\Items\Entities\Finish::create(['name' => 'كريم', 'is_active' => true])->id, 'is_active' => true]);
+
+        $this->getJson(route('accounting.items-grid.group', ['document' => 'purchase-order', 'group_id' => $group->id]))
+            ->assertOk()
+            ->assertJsonPath('id', $group->id)
+            ->assertJsonPath('category.id', $aluminium->id)
+            ->assertJsonPath('category.label', 'ألمنيوم');
+    }
 }

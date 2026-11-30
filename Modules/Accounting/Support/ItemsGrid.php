@@ -7,6 +7,8 @@ use DomainException;
 use Modules\Accounting\Entities\StockBalance;
 use Modules\Accounting\Services\StockLedgerService;
 use Modules\Core\Support\Search\TextNormalizer;
+use Modules\Items\Entities\Category;
+use Modules\Items\Entities\CategoryFinish;
 use Modules\Items\Entities\Product;
 use Modules\Items\Entities\ProductAccessory;
 use Modules\Items\Enums\ItemType;
@@ -141,9 +143,10 @@ final class ItemsGrid
     }
 
     /**
-     * سطر مجموعة السعر كما يدخل الجدول: اسمها وسعر الكيلو للطرف.
+     * سطر مجموعة السعر كما يدخل الجدول: اسمها وسعر الكيلو للطرف، وتصنيفها الأعلى (ألمنيوم) الذي
+     * يوضع تحت رأسه في الجدول، فيكون البحث موحداً: تصنيف ← مجموعة سعر ← صنف فرعي.
      *
-     * @return array{id: int, label: string, unit_price: string, pricing_type: string}|null
+     * @return array{id: int, label: string, unit_price: string, pricing_type: string, category: array{id: int, label: string}|null}|null
      */
     public function groupPayload(mixed $groupId): ?array
     {
@@ -158,7 +161,30 @@ final class ItemsGrid
             'label' => $label,
             'unit_price' => $this->groupPrices([$groupId])[(int) $groupId] ?? '0.0000',
             'pricing_type' => 'weight',
+            'category' => self::topCategory((int) $groupId),
         ];
+    }
+
+    /**
+     * التصنيف الأعلى لمجموعة سعر: جذر شجرة تصنيفها (الوبين ← ألمنيوم).
+     *
+     * @return array{id: int, label: string}|null
+     */
+    private static function topCategory(int $groupId): ?array
+    {
+        $category = CategoryFinish::query()->find($groupId)?->category()->with('translations')->first();
+        $seen = [];
+
+        while ($category?->parent_id && ! isset($seen[$category->id])) {
+            $seen[$category->id] = true;
+            $category = Category::query()->with('translations')->find($category->parent_id) ?? $category;
+
+            if (isset($seen[$category->id])) {
+                break;
+            }
+        }
+
+        return $category ? ['id' => (int) $category->id, 'label' => (string) $category->name] : null;
     }
 
     /**
