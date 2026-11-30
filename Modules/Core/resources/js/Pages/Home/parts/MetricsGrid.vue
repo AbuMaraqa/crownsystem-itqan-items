@@ -11,7 +11,7 @@ const tones = { users: 'brand', clients: 'info', products: 'warning', orders: 's
 </script>
 
 <template>
-    <div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
+    <div class="grid grid-cols-2 gap-4 md:grid-cols-3 md:gap-6 xl:grid-cols-5">
         <StatCard v-for="metric in metrics" :key="metric.key" :label="metric.title" :value="metric.value.toLocaleString('en')" :tone="tones[metric.key]">
             <template #icon><component :is="icons[metric.key]" /></template>
         </StatCard>

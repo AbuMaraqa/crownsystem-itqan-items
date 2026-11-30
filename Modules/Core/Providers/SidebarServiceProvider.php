@@ -30,6 +30,10 @@ class SidebarServiceProvider extends ServiceProvider
         );
 
         $sidebar->add(
+            (new SidebarItem('Calendar', 'solar-calendar-bold-duotone', ['Calendar View List'], 'calendar.index', 2))
+        );
+
+        $sidebar->add(
             (new SidebarGroup('Users', 'solar-users-group-rounded-bold-duotone', [], 30))
                 ->add(new SidebarItem('Users List', 'solar-users-group-rounded-bold-duotone', ['User View List'], 'users.index'))
                 ->add(new SidebarItem('Add User', 'solar-users-group-rounded-bold-duotone', ['User Create'], 'users.add'))

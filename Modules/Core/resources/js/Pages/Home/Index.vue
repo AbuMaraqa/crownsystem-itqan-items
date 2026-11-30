@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent } from 'vue';
+import { Head } from '@inertiajs/vue3';
+import { defineAsyncComponent } from 'vue';
 
-import PageHeader from '@/Components/ui/PageHeader.vue';
+import CalendarFilters from '@/Components/calendar/CalendarFilters.vue';
+import type { CalendarPayload } from '@/Components/calendar/types';
+import UpcomingEvents from '@/Components/calendar/UpcomingEvents.vue';
+import Button from '@/Components/ui/Button.vue';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
 import { t } from '@/lib/i18n';
+import { ArrowRightUp } from '@/lib/icons';
 
 import AlertCards from './parts/AlertCards.vue';
 import MetricsGrid from './parts/MetricsGrid.vue';
@@ -12,19 +17,19 @@ import OrdersByStatusChart from './parts/OrdersByStatusChart.vue';
 import OrdersPerMonthChart from './parts/OrdersPerMonthChart.vue';
 import QuickAccess from './parts/QuickAccess.vue';
 import RecentOrdersTable from './parts/RecentOrdersTable.vue';
-import type { Alert, LabelledSeries, Metric, MonthlySeries, PurchaseOrderCalendar, QuickLink, RecentOrders } from './parts/types';
+import type { Alert, LabelledSeries, Metric, MonthlySeries, RecentOrders } from './parts/types';
 import UsersByRoleChart from './parts/UsersByRoleChart.vue';
-import WidgetEmpty from './parts/WidgetEmpty.vue';
+import WelcomeBanner from './parts/WelcomeBanner.vue';
+import WidgetCard from './parts/WidgetCard.vue';
 
 // FullCalendar is heavy: loaded only for those who see the calendar.
-const PurchaseOrderCalendarCard = defineAsyncComponent(() => import('./parts/PurchaseOrderCalendar.vue'));
+const EventCalendar = defineAsyncComponent(() => import('@/Components/calendar/EventCalendar.vue'));
 
 defineOptions({ layout: AdminLayout });
 
-/** A widget the user has no permission for is null. */
-const props = defineProps<{
+/** A widget the user has no permission for is null; quick access comes from the sidebar (shared prop). */
+defineProps<{
     metrics: Metric[];
-    quickLinks: QuickLink[];
     ordersPerMonth: MonthlySeries | null;
     usersByRole: LabelledSeries | null;
     newUsersPerMonth: MonthlySeries | null;
@@ -32,50 +37,59 @@ const props = defineProps<{
     recentOrders: RecentOrders | null;
     /** What needs attention now; each only with its permission. */
     alerts: Alert[];
-    purchaseOrderCalendar: PurchaseOrderCalendar | null;
+    calendar: CalendarPayload | null;
 }>();
-
-const hasMainColumn = computed(() => props.metrics.length > 0 || props.ordersPerMonth !== null);
-const hasWidgets = computed(() => hasMainColumn.value || props.quickLinks.length > 0 || props.usersByRole !== null || props.alerts.length > 0 || props.purchaseOrderCalendar !== null);
 </script>
 
 <template>
-    <PageHeader :title="t('Home')" />
+    <Head :title="t('Home')" />
 
-    <WidgetEmpty v-if="!hasWidgets" :message="t('There is nothing on the dashboard for your permissions yet.')" />
+    <div class="space-y-4 md:space-y-6">
+        <WelcomeBanner :calendar-url="calendar?.page ?? null" />
 
-    <div v-else class="grid grid-cols-12 gap-4 md:gap-6">
-        <div v-if="alerts.length" class="col-span-12">
-            <AlertCards :alerts="alerts" />
+        <AlertCards v-if="alerts.length" :alerts="alerts" />
+
+        <MetricsGrid v-if="metrics.length" :metrics="metrics" />
+
+        <QuickAccess />
+
+        <div v-if="calendar" class="grid grid-cols-12 gap-4 md:gap-6">
+            <div class="col-span-12 xl:col-span-8">
+                <WidgetCard :title="t('Calendar')" :description="t('Deliveries, due dates, cheques and production, by day.')">
+                    <template #actions>
+                        <Button :href="calendar.page" size="sm" variant="ghost">{{ t('Open the calendar') }}<ArrowRightUp class="rtl:-scale-x-100" /></Button>
+                    </template>
+                    <div class="space-y-4">
+                        <CalendarFilters :types="calendar.types" flat />
+                        <EventCalendar :calendar="calendar" compact />
+                    </div>
+                </WidgetCard>
+            </div>
+            <div class="col-span-12 xl:col-span-4">
+                <WidgetCard :title="t('Coming 7 days')">
+                    <UpcomingEvents :calendar="calendar" :days="7" :limit="10" />
+                </WidgetCard>
+            </div>
         </div>
 
-        <div v-if="hasMainColumn" class="col-span-12 space-y-6" :class="{ 'xl:col-span-7': usersByRole }">
-            <MetricsGrid v-if="metrics.length" :metrics="metrics" />
-            <OrdersPerMonthChart v-if="ordersPerMonth" :chart="ordersPerMonth" />
+        <div v-if="ordersPerMonth || usersByRole" class="grid grid-cols-12 gap-4 md:gap-6">
+            <div v-if="ordersPerMonth" class="col-span-12" :class="{ 'xl:col-span-8': usersByRole }">
+                <OrdersPerMonthChart :chart="ordersPerMonth" />
+            </div>
+            <div v-if="usersByRole" class="col-span-12" :class="{ 'xl:col-span-4': ordersPerMonth }">
+                <UsersByRoleChart :chart="usersByRole" />
+            </div>
         </div>
 
-        <div v-if="usersByRole" class="col-span-12" :class="{ 'xl:col-span-5': hasMainColumn }">
-            <UsersByRoleChart :chart="usersByRole" />
-        </div>
+        <NewUsersChart v-if="newUsersPerMonth" :chart="newUsersPerMonth" />
 
-        <div v-if="quickLinks.length" class="col-span-12">
-            <QuickAccess :links="quickLinks" />
-        </div>
-
-        <div v-if="newUsersPerMonth" class="col-span-12">
-            <NewUsersChart :chart="newUsersPerMonth" />
-        </div>
-
-        <div v-if="ordersByStatus" class="col-span-12 xl:col-span-5">
-            <OrdersByStatusChart :chart="ordersByStatus" />
-        </div>
-
-        <div v-if="recentOrders" class="col-span-12 xl:col-span-7">
-            <RecentOrdersTable :orders="recentOrders" />
-        </div>
-
-        <div v-if="purchaseOrderCalendar" class="col-span-12">
-            <PurchaseOrderCalendarCard :calendar="purchaseOrderCalendar" />
+        <div v-if="ordersByStatus || recentOrders" class="grid grid-cols-12 gap-4 md:gap-6">
+            <div v-if="ordersByStatus" class="col-span-12" :class="{ 'xl:col-span-5': recentOrders }">
+                <OrdersByStatusChart :chart="ordersByStatus" />
+            </div>
+            <div v-if="recentOrders" class="col-span-12" :class="{ 'xl:col-span-7': ordersByStatus }">
+                <RecentOrdersTable :orders="recentOrders" />
+            </div>
         </div>
     </div>
 </template>

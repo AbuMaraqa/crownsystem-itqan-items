@@ -9,6 +9,8 @@ use Modules\Accounting\Console\Commands\RebuildAccountBalances;
 use Modules\Accounting\Console\Commands\SwitchBaseCurrency;
 use Modules\Accounting\Entities;
 use Modules\Accounting\Observers\DocumentNotificationObserver;
+use Modules\Accounting\Support\Calendar;
+use Modules\Core\Services\CalendarService;
 use Modules\Core\Support\Search\SearchIndex;
 use Nwidart\Modules\Traits\PathNamespace;
 use RecursiveDirectoryIterator;
@@ -32,6 +34,17 @@ class AccountingServiceProvider extends ServiceProvider
         $this->loadMigrationsFrom(module_path($this->name, 'database/migrations'));
 
         DocumentNotificationObserver::register();
+
+        // التواريخ التي تظهر في تقويم النظام، كلٌّ بصلاحية مستنده.
+        $this->app->make(CalendarService::class)->add(
+            new Calendar\SalesOrderDates,
+            new Calendar\PurchaseOrderDates,
+            new Calendar\ConsolidatedPurchaseOrderDates,
+            new Calendar\ProductionOrderDates,
+            new Calendar\SalesInvoiceDates,
+            new Calendar\PurchaseInvoiceDates,
+            new Calendar\ChequeDates,
+        );
     }
 
     public function register(): void

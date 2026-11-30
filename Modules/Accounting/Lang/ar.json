@@ -1817,5 +1817,13 @@
     "The input items leave the warehouse and the produced items enter it at their cost, then the cost is locked.": "تُصرف الأصناف المدخلة من المستودع، وتدخله الأصناف المنتجة بتكلفتها، ثم تُثبَّت التكلفة.",
     "Post Production": "ترحيل الإنتاج",
     "Reopen this production order?": "إعادة فتح أمر الإنتاج هذا؟",
-    "Its stock movements and journal entry are reversed until it is posted again.": "تُعكس حركات المخزون والقيد الخاصة به حتى يُرحَّل من جديد."
+    "Its stock movements and journal entry are reversed until it is posted again.": "تُعكس حركات المخزون والقيد الخاصة به حتى يُرحَّل من جديد.",
+    "Sales order ready to invoice": "جاهزية طلبية بيع للفوترة",
+    "Sales order delivery": "تسليم طلبية بيع",
+    "Purchase order delivery": "استلام طلبية شراء",
+    "Production due": "موعد تسليم الإنتاج",
+    "Sales invoice due": "استحقاق فاتورة بيع",
+    "Purchase invoice due": "استحقاق فاتورة شراء",
+    "Incoming cheque due": "استحقاق شيك وارد",
+    "Outgoing cheque due": "استحقاق شيك صادر"
 }

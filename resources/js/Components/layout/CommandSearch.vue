@@ -6,6 +6,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Component 
 import { can, t } from '@/lib/i18n';
 import { ArrowRightUp, LogOut, Moon, Search, SearchX, Settings, Sun, UserCircle } from '@/lib/icons';
 import { route } from '@/lib/route';
+import { matchesSearch } from '@/lib/searchText';
 import { useTheme } from '@/lib/useTheme';
 
 import { fallbackNavIcon, navIcons } from './navIcons';
@@ -29,17 +30,6 @@ const query = ref('');
 const active = ref(0);
 const list = ref<HTMLElement>();
 
-/** Arabic is searched without its marks and letter variants: "إعدادات" finds "اعدادات". */
-function normalize(text: string): string {
-    return text
-        .toLowerCase()
-        .replace(/[ً-ٰٟـ]/g, '')
-        .replace(/[أإآ]/g, 'ا')
-        .replace(/ى/g, 'ي')
-        .replace(/ة/g, 'ه')
-        .trim();
-}
-
 const all = computed<Result[]>(() => [
     ...links.value.map(({ entry, parent }) => ({
         id: `page:${entry.route}`,
@@ -55,15 +45,7 @@ const all = computed<Result[]>(() => [
     { id: 'logout', group: t('Account'), title: t('Sign Out'), icon: LogOut, run: () => router.post('/logout') },
 ]);
 
-const results = computed(() => {
-    const words = normalize(query.value).split(/\s+/).filter(Boolean);
-
-    return all.value.filter((item) => {
-        const text = normalize(`${item.title} ${item.hint ?? ''}`);
-
-        return words.every((word) => text.includes(word));
-    });
-});
+const results = computed(() => all.value.filter((item) => matchesSearch(`${item.title} ${item.hint ?? ''}`, query.value)));
 
 const groups = computed(() => {
     const map = new Map<string, { item: Result; index: number }[]>();

@@ -4,12 +4,6 @@ export interface Metric {
     value: number;
 }
 
-export interface QuickLink {
-    key: 'orders' | 'products' | 'add_product' | 'categories' | 'branches' | 'users';
-    label: string;
-    url: string;
-}
-
 export interface MonthlySeries {
     categories: string[];
     data: number[];
@@ -45,26 +39,3 @@ export interface Alert {
     url: string | null;
 }
 
-/** A kind of date on the purchase order calendar, with its colors. */
-export interface CalendarType {
-    key: string;
-    label: string;
-    color: string;
-    tint: string;
-}
-
-/** Null without the permission (DashboardService::widgets). */
-export interface PurchaseOrderCalendar {
-    /** JSON events for a date range. */
-    url: string;
-    types: CalendarType[];
-}
-
-export interface CalendarEvent {
-    id: string;
-    type: string;
-    date: string;
-    title: string;
-    url: string;
-    client: string | null;
-}

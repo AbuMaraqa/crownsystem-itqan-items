@@ -8,6 +8,8 @@ export type IconComponent = Component;
 
 export { default as ArrowDown } from '~icons/solar/arrow-down-linear';
 export { default as Clock } from '~icons/solar/clock-circle-linear';
+export { default as CalendarDays } from '~icons/solar/calendar-linear';
+export { default as Bolt } from '~icons/solar/bolt-linear';
 export { default as ArrowUp } from '~icons/solar/arrow-up-linear';
 export { default as CheckRead } from '~icons/solar/check-read-linear';
 export { default as EnvelopeUnread } from '~icons/solar/letter-unread-linear';

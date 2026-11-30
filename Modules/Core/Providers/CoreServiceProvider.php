@@ -18,6 +18,7 @@ use Modules\Core\Database\Seeders\CoreDatabaseSeeder;
 use Modules\Core\Entities\User;
 use Modules\Core\Interfaces\ExcelServiceInterface;
 use Modules\Core\Interfaces\TransactionLoggerInterface;
+use Modules\Core\Services\CalendarService;
 use Modules\Core\Services\ExcelService;
 use Modules\Core\Services\PdfService;
 use Modules\Core\Services\TransactionLoggerService;
@@ -81,6 +82,9 @@ class CoreServiceProvider extends ServiceProvider
 
         // سجل مراحل نقل إتقان: كل وحدة تضيف مراحلها اليه.
         $this->app->singleton(ItqanStages::class);
+
+        // تقويم النظام: كل وحدة تضيف مصادر تواريخها اليه.
+        $this->app->singleton(CalendarService::class);
 
         $this->registerSearchEngine();
     }

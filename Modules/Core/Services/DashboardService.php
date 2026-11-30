@@ -5,7 +5,6 @@ namespace Modules\Core\Services;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Route;
-use Modules\Accounting\Support\ConsolidatedPurchaseOrderCalendar;
 use Modules\Core\Entities\User;
 use Modules\Core\Repositories\Contracts\DashboardRepositoryInterface;
 use Modules\Items\Entities\Order;
@@ -22,17 +21,10 @@ class DashboardService
 
     private const RECENT_ORDERS = 5;
 
-    /** الاختصارات السريعة. */
-    private const QUICK_LINKS = [
-        ['key' => 'orders', 'label' => 'Orders List', 'route' => 'orders.index', 'permission' => 'Order View List'],
-        ['key' => 'products', 'label' => 'Products List', 'route' => 'products.index', 'permission' => 'Product View List'],
-        ['key' => 'add_product', 'label' => 'Add Product', 'route' => 'products.add', 'permission' => 'Product Create'],
-        ['key' => 'categories', 'label' => 'Categories List', 'route' => 'categories.index', 'permission' => 'Category View List'],
-        ['key' => 'branches', 'label' => 'Branches List', 'route' => 'branches.index', 'permission' => 'Branch View List'],
-        ['key' => 'users', 'label' => 'Users List', 'route' => 'users.index', 'permission' => 'User View List'],
-    ];
-
-    public function __construct(private readonly DashboardRepositoryInterface $dashboard) {}
+    public function __construct(
+        private readonly DashboardRepositoryInterface $dashboard,
+        private readonly CalendarService $calendar,
+    ) {}
 
     /**
      * @return array<string, mixed>
@@ -44,53 +36,15 @@ class DashboardService
 
         return [
             'metrics' => $this->metrics($user, $canUsers, $canOrders),
-            'quickLinks' => $this->quickLinks($user),
             'ordersPerMonth' => $canOrders ? $this->perMonth($this->dashboard->ordersByMonth($this->from())) : null,
             'usersByRole' => $canUsers ? $this->usersByRole() : null,
             'newUsersPerMonth' => $canUsers ? $this->perMonth($this->dashboard->usersByMonth($this->from())) : null,
             'ordersByStatus' => $canOrders ? $this->ordersByStatus() : null,
             'recentOrders' => $canOrders ? $this->recentOrders($user) : null,
             'alerts' => $this->alerts($user, $canOrders),
-            'purchaseOrderCalendar' => $user->can('Consolidated Purchase Order View List') && Route::has('dashboard.purchase-order-events')
-                ? ['url' => route('dashboard.purchase-order-events'), 'types' => $this->calendarTypes()]
-                : null,
+            // تقويم النظام بالمصادر التي يملك المستخدم صلاحيتها؛ الوصول السريع يُبنى في المتصفح من القائمة الجانبية.
+            'calendar' => $this->calendar->payloadFor($user),
         ];
-    }
-
-    /**
-     * كل تواريخ طلبيات الشراء التجميعية في المدى، حدثاً لكل تاريخ.
-     *
-     * @return list<array{id: string, type: string, date: string, title: string, url: string, client: ?string}>
-     */
-    public function purchaseOrderEvents(Carbon $from, Carbon $to): array
-    {
-        $events = [];
-
-        foreach (ConsolidatedPurchaseOrderCalendar::eventsBetween($from, $to) as $date => $dayEvents) {
-            foreach ($dayEvents as $event) {
-                $events[] = [
-                    'id' => $event['type'].'-'.$date.'-'.$event['reference'],
-                    'type' => $event['type'],
-                    'date' => $date,
-                    'title' => $event['reference'].' — '.$event['label'],
-                    'url' => $event['url'],
-                    'client' => $event['client'],
-                ];
-            }
-        }
-
-        return $events;
-    }
-
-    /**
-     * @return list<array{key: string, label: string, color: string, tint: string}>
-     */
-    private function calendarTypes(): array
-    {
-        return collect(ConsolidatedPurchaseOrderCalendar::types())
-            ->map(fn (array $type, string $key) => ['key' => $key, ...$type])
-            ->values()
-            ->all();
     }
 
     /**
@@ -139,22 +93,6 @@ class DashboardService
         }
 
         return $metrics;
-    }
-
-    /**
-     * @return list<array{key: string, label: string, url: string}>
-     */
-    private function quickLinks(User $user): array
-    {
-        return collect(self::QUICK_LINKS)
-            ->filter(fn (array $link) => $user->can($link['permission']) && Route::has($link['route']))
-            ->map(fn (array $link) => [
-                'key' => $link['key'],
-                'label' => __($link['label']),
-                'url' => route($link['route']),
-            ])
-            ->values()
-            ->all();
     }
 
     private function from(): Carbon

@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+use Modules\Core\Http\Controllers\Admin\CalendarController;
 use Modules\Core\Http\Controllers\Admin\CurrencyController;
 use Modules\Core\Http\Controllers\Admin\DashboardController;
 use Modules\Core\Http\Controllers\Admin\ModuleSelectorController;
@@ -29,9 +30,12 @@ Route::middleware(['auth', 'verified'])->group(function () {
                 'as' => '',
             ], function () {
                 Route::get('/', DashboardController::class)->name('home');
-                Route::get('/dashboard/purchase-order-events', [DashboardController::class, 'purchaseOrderEvents'])
-                    ->name('dashboard.purchase-order-events')
-                    ->can('Consolidated Purchase Order View List');
+
+                // التقويم يعرض لكل مستخدم احداث المستندات التي يملك صلاحيتها فقط (CalendarService).
+                Route::prefix('calendar')->name('calendar.')->controller(CalendarController::class)->group(function () {
+                    Route::get('/', 'index')->name('index')->can('Calendar View List');
+                    Route::get('/events', 'events')->name('events')->can('Calendar View List');
+                });
 
                 Route::get('/settings', [SettingController::class, 'index'])->name('settings')->can('Setting View List');
                 Route::put('/settings', [SettingController::class, 'update'])->name('settings.update')->can('Setting Update');

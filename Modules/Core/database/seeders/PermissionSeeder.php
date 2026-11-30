@@ -4,6 +4,7 @@ namespace Modules\Core\database\seeders;
 
 use Illuminate\Database\Seeder;
 use Modules\Core\Enums\UserRole;
+use Modules\Core\Support\CalendarPermissions;
 use Modules\Core\Support\NotificationPermissions;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -152,5 +153,6 @@ class PermissionSeeder extends Seeder
 
         // بعد انشاء الادوار، لأن صلاحية الاشعارات تمنح لكل الادوار.
         NotificationPermissions::sync();
+        CalendarPermissions::sync();
     }
 }

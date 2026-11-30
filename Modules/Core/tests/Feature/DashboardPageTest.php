@@ -64,7 +64,7 @@ class DashboardPageTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page
                 ->where('metrics', [])
                 ->where('alerts', [])
-                ->where('quickLinks', [])
+                ->where('calendar', null)
                 ->where('ordersPerMonth', null)
                 ->where('usersByRole', null)
                 ->where('recentOrders', null)
@@ -90,31 +90,19 @@ class DashboardPageTest extends TestCase
                 ->etc());
     }
 
-    public function test_the_purchase_order_calendar_needs_its_permission(): void
+    public function test_the_home_calendar_shows_only_the_sources_the_user_may_see(): void
     {
-        $this->actingAs($this->userWith([]))
+        $this->actingAs($this->userWith(['Calendar View List']))
             ->get(route('dashboard'))
-            ->assertInertia(fn (Assert $page) => $page->where('purchaseOrderCalendar', null)->etc());
+            ->assertInertia(fn (Assert $page) => $page->where('calendar', null)->etc());
 
-        $this->getJson(route('dashboard.purchase-order-events', ['start' => '2026-11-01', 'end' => '2026-12-01']))
-            ->assertForbidden();
-    }
-
-    public function test_the_purchase_order_calendar_sends_its_types_and_events(): void
-    {
-        $this->actingAs($this->userWith(['Consolidated Purchase Order View List']))
+        $this->actingAs($this->userWith(['Calendar View List', 'Consolidated Purchase Order View List']))
             ->get(route('dashboard'))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('purchaseOrderCalendar.url', route('dashboard.purchase-order-events'))
-                ->has('purchaseOrderCalendar.types', 7)
+                ->where('calendar.url', route('calendar.events'))
+                ->where('calendar.page', route('calendar.index'))
+                ->has('calendar.types', 7)
                 ->etc());
-
-        $this->getJson(route('dashboard.purchase-order-events', ['start' => '2026-11-01', 'end' => '2026-12-01']))
-            ->assertOk()
-            ->assertJsonPath('data', []);
-
-        $this->getJson(route('dashboard.purchase-order-events', ['start' => '2026-12-01', 'end' => '2026-11-01']))
-            ->assertUnprocessable();
     }
 
     public function test_the_module_selector_is_for_the_super_admin_only(): void

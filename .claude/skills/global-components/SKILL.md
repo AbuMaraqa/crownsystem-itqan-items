@@ -80,6 +80,17 @@ Display format `d/m/Y` (datetime `d/m/Y H:i`). Store as `date`/`datetime` casts.
 
 A live update is never part of the action: broadcast a `ShouldBroadcastNow` event only through `Modules\Core\Support\LiveUpdate::send($event)`, and notifications go `database` first, then `Modules\Core\Notifications\Channels\LiveBroadcastChannel` (Reverb) and `PushChannel` (Firebase, only for a user with a device). A stopped Reverb or missing Firebase settings is reported and the save still succeeds — never call `event()` / `broadcast()` for a live update directly, never list `broadcast` or `FcmChannel` in `via()`.
 
+## 7c. Calendar (every dated thing in the system)
+
+- ONE calendar: `Modules\Core\Services\CalendarService` (singleton). A module adds its dates in its ServiceProvider `boot()`: `$this->app->make(CalendarService::class)->add(new Calendar\XDates, …)` (Accounting: `Modules/Accounting/Support/Calendar/*`).
+- A source implements `Modules\Core\Interfaces\CalendarSource` (title, permission = the document's `View List`, `types()` with unique keys + hex `color`/`tint`, `events()`); for date columns on one model extend `Modules\Core\Support\ModelDateSource` (`model()`, `columns()` type ⇒ column, `url()` via `documentUrl()`, narrow `query()` to drop cancelled). Never build a second calendar or a per-page events endpoint.
+- Page `calendar.index`, JSON `calendar.events` (`Calendar View List`, all roles; each source still needs its own permission). Inertia payload: `CalendarService::payloadFor($user)`.
+- Vue: `resources/js/Components/calendar/` — `EventCalendar.vue` (FullCalendar, load with `defineAsyncComponent`; `compact` for widgets), `UpcomingEvents.vue` (next N days), `CalendarFilters.vue` (type chips; hidden types shared + kept in localStorage by `useCalendar.ts`).
+
+## 7d. Search boxes and lists of pages
+
+Search boxes compare text with `normalizeSearch()` / `matchesSearch()` from `@/lib/searchText` (Arabic without marks and letter variants) — never a private copy. Lists of pages (home quick access, header search, section tabs) come from the sidebar via `useNavigation()` (`resources/js/Components/layout/useNavigation.ts`), never a hand-written list of routes.
+
 ## 8. Feedback
 
 The server flashes `back()->with('success'|'warning'|'error', __('...'))` (warning = partly done); `resources/js/Components/ui/Toasts.vue` shows it. Confirm with `confirm()` from `@/lib/confirm`. Never `alert()` / `window.confirm()`.
