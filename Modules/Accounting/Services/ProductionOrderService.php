@@ -185,6 +185,16 @@ class ProductionOrderService
                 throw new DomainException(__('Add at least one produced item before posting.'));
             }
 
+            // صنف منتج لا يدخل المخزن منه شيء بقيمة (كمية صفر، وصنف الوزن بلا وزن) يأخذ نصيباً من
+            // التكلفة ولا يستلمه احد؛ المسودة تُحفظ به، والترحيل لا. صنف الوزن بوزنه وكمية صفر يُرحَّل.
+            // القاعدة نفسها التي يستلم بها الترحيل (stockRows).
+            $empty = $order->outputs->first(fn ($line) => $line->product
+                && ! collect($this->stockRows($line->product, (float) $line->quantity, (float) $line->weight))->contains('valued', true));
+
+            if ($empty) {
+                throw new DomainException(__('Enter the quantity or weight of the produced item ":item" before posting.', ['item' => $empty->product?->name ?? $empty->description]));
+            }
+
             app(StockAlertService::class)->batch(fn () => $this->postStock($order));
 
             $order->update([
@@ -273,6 +283,7 @@ class ProductionOrderService
         $applied = round($otherMaterials + (float) $order->labor_cost + (float) $order->services_cost, 4);
         $total = round($issuedCost + $applied, 4);
         $shares = ProductionCost::allocate($order->outputs->map(fn ($line) => ['quantity' => $line->quantity, 'weight' => $line->weight])->all(), $total);
+        $received = 0.0;
 
         foreach ($order->outputs->values() as $index => $line) {
             if (! $line->product) {
@@ -282,7 +293,7 @@ class ProductionOrderService
             $share = $shares[$index];
 
             foreach ($this->stockRows($line->product, (float) $line->quantity, (float) $line->weight) as $row) {
-                $ledger->receive(array_merge($common, [
+                $received += (float) $ledger->receive(array_merge($common, [
                     'product_id' => $row['product_id'] ?? null,
                     'category_finish_id' => $row['category_finish_id'] ?? null,
                     'location_id' => isset($row['product_id']) ? $layout->primaryLocationId($row['product_id'], $warehouseId) : null,
@@ -292,10 +303,16 @@ class ProductionOrderService
                     'total_cost' => $row['valued'] ? $share : 0.0,
                     'type' => StockMovementType::PRODUCTION_IN,
                     'source_line_id' => $line->id,
-                ]));
+                ]))->total_cost;
             }
 
             $line->update(['unit_cost' => (float) $line->quantity > 0 ? round($share / (float) $line->quantity, 6) : 0, 'total_cost' => $share]);
+        }
+
+        // القيد يحمّل المخزون بالتكلفة الكلية؛ فإن لم يدخل الدفترَ مثلُها يُرفض الترحيل كله
+        // حتى لا يفترق رصيد الحساب عن قيمة المخزون.
+        if (abs(round($received, 4) - $total) > 0.01) {
+            throw new DomainException(__('The stock value of the produced items does not match the production cost; nothing was posted.'));
         }
 
         $accounts = app(InventoryAccounts::class);
