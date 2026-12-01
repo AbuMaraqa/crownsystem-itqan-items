@@ -31,7 +31,7 @@ class OrderController extends Controller
      * @OA\Get(
      * path="/api/v1/items/orders",
      * summary="Get all orders",
-     * description="Retrieve a list of orders for the authenticated user, with support for filtering, sorting, and pagination.",
+     * description="Retrieve a list of orders for the authenticated user (all orders for holders of 'Order View List'), with support for filtering, sorting, and pagination.",
      * tags={"Orders"},
      * security={{"sanctum": {}}},
      * @OA\Parameter(
@@ -132,7 +132,8 @@ class OrderController extends Controller
         $maxPerPage = config('core.pagination.max_per_page');
         $perPage = min(request('per_page', $defaultPerPage), $maxPerPage);
 
-        $ordersQuery = QueryBuilder::for(Order::class)
+        // الزبون يرى طلباته فقط؛ صاحب صلاحية قائمة الطلبات يرى الكل (Order::scopeVisibleTo).
+        $ordersQuery = QueryBuilder::for(Order::query()->visibleTo(auth()->user()))
             ->allowedFields(OrderResource::allowedFields())
             ->allowedFilters(OrderResource::allowedFilters())
             ->allowedSorts(OrderResource::allowedSorts())
@@ -421,7 +422,7 @@ class OrderController extends Controller
      */
     public function show(Order $order)
     {
-        if (auth()->id() !== $order->user_id) {
+        if (! $order->isVisibleTo(auth()->user())) {
             return $this->errorResponse(__('Access Denied'), 403);
         }
 
@@ -456,6 +457,7 @@ class OrderController extends Controller
      * )
      * ),
      * @OA\Response(response=200, description="Status updated successfully"),
+     * @OA\Response(response=403, description="Requires the 'Order Update' permission"),
      * @OA\Response(response=422, description="Invalid status transition")
      * )
      */
