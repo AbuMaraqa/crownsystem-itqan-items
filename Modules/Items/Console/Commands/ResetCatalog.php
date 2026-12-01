@@ -3,12 +3,14 @@
 namespace Modules\Items\Console\Commands;
 
 use Illuminate\Console\Command;
+use Illuminate\Console\ConfirmableTrait;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Modules\Items\Entities\Category;
 use Modules\Items\Entities\CategoryFinish;
 use Modules\Items\Entities\Product;
+use RuntimeException;
 
 /**
  * تفريغ كتالوج الاصناف قبل استيراد اتقان الجديد (يوم الانتقال، بموافقة صاحب النظام): الاصناف والتصنيفات
@@ -16,12 +18,18 @@ use Modules\Items\Entities\Product;
  * ودفتر المخزون، وقيود تلك المستندات. الجداول تُستنتج من المفاتيح الاجنبية؛ والمستخدمون والحسابات
  * والاعدادات محمية، ويتوقف الامر ان وصلها التفريغ.
  *
- * بلا --execute يعرض ما سيُحذف فقط.
+ * بلا --execute يعرض ما سيُحذف فقط. ومع --execute: تُحذف ايضاً القيود العكسية لقيود المستندات (الغاء او اعادة فتح
+ * مستند تجريبي)، والا بقيت مرحّلة بلا اصل؛ ويجري كل الحذف في معاملة واحدة (DELETE لا TRUNCATE، لان TRUNCATE في
+ * MySQL يُنهي المعاملة ضمنياً) فإن فشل شيء لا يُحذف شيء؛ ويُعاد بناء ملخص الارصدة من السطور الباقية داخل المعاملة
+ * نفسها. في الانتاج يطلب تأكيداً (--force يتخطاه).
  */
 class ResetCatalog extends Command
 {
+    use ConfirmableTrait;
+
     protected $signature = 'items:reset-catalog
-        {--execute : Delete for real (without it, only report)}';
+        {--execute : Delete for real (without it, only report)}
+        {--force : Do not ask for confirmation in production}';
 
     protected $description = 'Empty the items catalogue and the trial documents that use it, before the new Itqan import.';
 
@@ -49,6 +57,7 @@ class ResetCatalog extends Command
         }
 
         $journals = $this->documentJournalIds();
+        $reversals = $this->reversalIds($journals);
         $rows = [];
 
         foreach ($tables as $table) {
@@ -56,7 +65,7 @@ class ResetCatalog extends Command
         }
 
         $this->table(['Table', 'Rows'], $rows);
-        $this->line('Journal entries of the documents: '.count($journals));
+        $this->line('Journal entries of the documents: '.count($journals).', and their reversal entries: '.count($reversals));
         $this->line('Itqan links to items, categories and price groups: '.$this->catalogueLinks()->count());
 
         if (! $this->option('execute')) {
@@ -65,15 +74,28 @@ class ResetCatalog extends Command
             return self::SUCCESS;
         }
 
-        DB::transaction(function () use ($journals): void {
+        $this->warn('Take a database backup first: this deletion cannot be undone.');
+
+        if (! $this->confirmToProceed('Emptying the items catalogue, its documents and their journal entries. Take a database backup first.')) {
+            return self::FAILURE;
+        }
+
+        // معاملة واحدة: القيود (العكسية قبل اصولها) ثم الكتالوج ثم الارصدة؛ اي فشل يعيد كل شيء كما كان.
+        DB::transaction(function () use ($journals, $reversals, $tables): void {
+            $this->deleteJournals($reversals);
             $this->deleteJournals($journals);
             $this->catalogueLinks()->delete();
             DB::table('media')->where('model_type', (new Product)->getMorphClass())->delete();
+            $this->emptyTables($tables);
+            $this->deleteImportedFinishes();
+
+            // السطور حُذفت مباشرة فلم تُحدَّث accounting_account_balances؛ يُعاد بناؤها من السطور الباقية.
+            if ($this->call('accounting:rebuild-balances') !== self::SUCCESS) {
+                throw new RuntimeException('Rebuilding the account balances failed; nothing was deleted.');
+            }
         });
 
-        $this->truncate($tables);
-        $this->deleteImportedFinishes();
-        $this->info('Catalogue emptied: '.count($tables).' tables, '.count($journals).' journal entries.');
+        $this->info('Catalogue emptied: '.count($tables).' tables, '.count($journals).' journal entries and '.count($reversals).' reversal entries.');
 
         return self::SUCCESS;
     }
@@ -175,6 +197,45 @@ class ResetCatalog extends Command
     }
 
     /**
+     * القيود العكسية لقيود المستندات (source_type = Reversal). مفتاحها reversal_of_entry_id يصير NULL عند حذف الاصل
+     * (nullOnDelete)، فتبقى مرحّلة بلا اصل وتفسد الارصدة؛ لذا تُجمع قبل الحذف وتُحذف معها.
+     *
+     * @param  list<int>  $ids
+     * @return list<int>
+     */
+    private function reversalIds(array $ids): array
+    {
+        $entries = config('accounting.table_prefix').'journal_entries';
+
+        if ($ids === [] || ! Schema::hasColumn($entries, 'reversal_of_entry_id')) {
+            return [];
+        }
+
+        $found = [];
+        $frontier = $ids;
+
+        // بالتتابع احتياطاً (عكس العكس)، مع ان القيد العكسي لا يُلغى اليوم.
+        while ($frontier !== []) {
+            $next = [];
+
+            foreach (array_chunk($frontier, 1000) as $chunk) {
+                foreach (DB::table($entries)->whereIn('reversal_of_entry_id', $chunk)->pluck('id') as $id) {
+                    $id = (int) $id;
+
+                    if (! isset($found[$id]) && ! in_array($id, $ids, true)) {
+                        $found[$id] = true;
+                        $next[] = $id;
+                    }
+                }
+            }
+
+            $frontier = $next;
+        }
+
+        return array_keys($found);
+    }
+
+    /**
      * @param  list<int>  $ids
      */
     private function deleteJournals(array $ids): void
@@ -188,9 +249,12 @@ class ResetCatalog extends Command
     }
 
     /**
+     * يُفرَّغ داخل معاملة الامر: في PostgreSQL بـ TRUNCATE (يدخل المعاملة)، وفي غيره بـ DELETE مع ايقاف فحص المفاتيح
+     * الاجنبية، لان TRUNCATE في MySQL يُنهي المعاملة ضمنياً فلا يمكن التراجع عنه. الثمن: لا تعود الترقيمات من 1.
+     *
      * @param  list<string>  $tables
      */
-    private function truncate(array $tables): void
+    private function emptyTables(array $tables): void
     {
         if (DB::getDriverName() === 'pgsql') {
             DB::statement('TRUNCATE TABLE '.implode(', ', array_map(fn (string $table): string => '"'.$table.'"', $tables)).' RESTART IDENTITY');
@@ -202,7 +266,7 @@ class ResetCatalog extends Command
 
         try {
             foreach ($tables as $table) {
-                DB::table($table)->truncate();
+                DB::table($table)->delete();
             }
         } finally {
             Schema::enableForeignKeyConstraints();
