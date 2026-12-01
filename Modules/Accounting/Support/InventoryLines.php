@@ -29,14 +29,15 @@ final class InventoryLines
     }
 
     /**
-     * سطور اصناف مسطّحة (تحويل، تسوية، جرد): لون المقطع تحت مجموعة سعره (التصنيف × اللون).
+     * سطور اصناف مسطّحة (تحويل، تسوية، جرد): لون المقطع تحت مجموعة سعره (التصنيف × اللون)،
+     * ومعه سطر كيلو المجموعة (group_row = true) ان وُجد.
      *
      * @param  array<int, array<string, mixed>>  $lines
      * @return list<array<string, mixed>>
      */
     public static function byPriceGroup(array $lines): array
     {
-        return self::tag($lines, ItemLineGroups::byPriceGroup($lines));
+        return self::tag($lines, ItemLineGroups::byPriceGroup($lines), true);
     }
 
     /**
@@ -80,17 +81,18 @@ final class InventoryLines
 
     /**
      * ما يحتاجه جدول السطور عن المخزن المختار: خيارات المواقع، رصيد كل صنف، اماكنه
-     * ورصيد كل مكان، وموقعه الاساسي.
+     * ورصيد كل مكان، وموقعه الاساسي، ورصيد كيلو مجموعات السعر المطلوبة.
      *
      * @param  array<int, int|string>  $productIds
-     * @return array{locations: list<array{value: int|string, label: string}>, levels: object, placements: object, primary: object}
+     * @param  array<int, int|string>  $groupIds
+     * @return array{locations: list<array{value: int|string, label: string}>, levels: object, placements: object, primary: object, group_levels: object}
      */
-    public static function warehouseContext(?int $warehouseId, array $productIds): array
+    public static function warehouseContext(?int $warehouseId, array $productIds, array $groupIds = []): array
     {
         $productIds = array_values(array_unique(array_filter(array_map('intval', $productIds))));
 
         if (! $warehouseId || ! Warehouse::query()->whereKey($warehouseId)->exists()) {
-            return ['locations' => [], 'levels' => [], 'placements' => [], 'primary' => []];
+            return ['locations' => [], 'levels' => [], 'placements' => [], 'primary' => [], 'group_levels' => []];
         }
 
         $stock = app(StockLevelService::class);
@@ -100,7 +102,32 @@ final class InventoryLines
             'levels' => (object) $stock->levels($productIds, $warehouseId),
             'placements' => (object) $stock->locations($productIds, $warehouseId),
             'primary' => (object) app(WarehouseLayoutService::class)->primaryLocationIds($productIds, $warehouseId),
+            // رصيد كيلو كل مجموعة سعر في المخزن وقيمته وعدد قطع ألوانها (StockLevelService::groupLevels).
+            'group_levels' => (object) $stock->groupLevels($groupIds, $warehouseId),
         ];
+    }
+
+    /**
+     * مجموعات السعر في سطور مستند (بعد byPriceGroup): سطور الكيلو وألوانها، لرصيد group_levels.
+     *
+     * @param  array<int, array<string, mixed>>  $lines
+     * @return list<int>
+     */
+    public static function groupIds(array $lines): array
+    {
+        $ids = [];
+
+        foreach ($lines as $line) {
+            if (filled($line['category_finish_id'] ?? null)) {
+                $ids[] = (int) $line['category_finish_id'];
+            }
+
+            if (str_starts_with((string) ($line['group_key'] ?? ''), 'group-')) {
+                $ids[] = (int) substr((string) $line['group_key'], 6);
+            }
+        }
+
+        return array_values(array_unique(array_filter($ids)));
     }
 
     /**
@@ -108,12 +135,16 @@ final class InventoryLines
      * @param  array<int, array{key: string, main: bool, label: ?string, lines: array<int, array<string, mixed>>}>  $groups
      * @return list<array<string, mixed>>
      */
-    private static function tag(array $lines, array $groups): array
+    private static function tag(array $lines, array $groups, bool $groupRows = false): array
     {
         foreach ($groups as $group) {
-            foreach (array_keys($group['lines']) as $index) {
+            foreach ($group['lines'] as $index => $line) {
                 $lines[$index]['group_key'] = $group['main'] ? $group['key'] : null;
                 $lines[$index]['group_label'] = $group['main'] ? $group['label'] : null;
+
+                if ($groupRows) {
+                    $lines[$index]['group_row'] = (bool) ($line['group_row'] ?? false);
+                }
             }
         }
 

@@ -29,7 +29,9 @@ class StockAdjustmentRequest extends FormRequest
             'reason' => ['nullable', 'string', 'max:255'],
             'notes' => ['nullable', 'string', 'max:5000'],
             'items' => ['array'],
-            'items.*.product_id' => ['required', 'integer'],
+            // سطر صنف، او سطر كيلو مجموعة سعر (التصنيف × اللون) بلا صنف؛ والخدمة ترفض السطر الذي فيه الاثنان.
+            'items.*.product_id' => ['nullable', 'integer', 'required_without:items.*.category_finish_id'],
+            'items.*.category_finish_id' => ['nullable', 'integer', 'exists:'.config('items.table_prefix').'category_finishes,id'],
             'items.*.location_id' => ['nullable', 'integer'],
             'items.*.quantity' => ['nullable', 'numeric'],
             'items.*.counted_quantity' => ['nullable', 'numeric', 'min:0'],
@@ -47,14 +49,30 @@ class StockAdjustmentRequest extends FormRequest
 
         // بلا كلفة تأخذ الخدمة متوسط الكلفة (الحقل يظهر لمن يرى قيمة المخزن فقط).
         $data['items'] = array_values(array_map(fn (array $item) => [
-            'product_id' => $item['product_id'],
+            'product_id' => $item['product_id'] ?? null,
+            'category_finish_id' => $item['category_finish_id'] ?? null,
             'location_id' => $item['location_id'] ?? null,
             'quantity' => $item['quantity'] ?? null,
             'counted_quantity' => $item['counted_quantity'] ?? null,
             'unit_cost' => $item['unit_cost'] ?? null,
             'notes' => $item['notes'] ?? null,
-        ], $data['items'] ?? []));
+        ], $this->itemsInOrder($data)));
 
         return $data;
+    }
+
+    /**
+     * سطور المستند بترتيب الشاشة: validated() يبني المصفوفة بترتيب القواعد، فسطر بلا product_id
+     * (سطر كيلو مجموعة) يتأخر عن سطر صنف بعده لولا الترتيب بالمفتاح.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<int, array<string, mixed>>
+     */
+    private function itemsInOrder(array $data): array
+    {
+        $items = (array) ($data['items'] ?? []);
+        ksort($items);
+
+        return $items;
     }
 }

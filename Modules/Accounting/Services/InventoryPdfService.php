@@ -39,18 +39,30 @@ class InventoryPdfService extends PdfService
         return $this->streamPdf('accounting::pdf.inventory.delivery-note', ['document' => $note, 'placements' => $placements], $note->reference_no.'.pdf');
     }
 
+    /**
+     * سطر كيلو مجموعة السعر يُطبع بالكيلو، وقيمة السطور لمن يرى قيمة المخزون.
+     */
     public function stockTransfer(StockTransfer $transfer)
     {
         $transfer->loadMissing(['fromWarehouse.translations', 'toWarehouse.translations', 'items.fromLocation', 'items.toLocation', 'createdBy']);
 
-        return $this->streamPdf('accounting::pdf.inventory.stock-transfer', ['document' => $transfer], $transfer->reference_no.'.pdf');
+        return $this->streamPdf('accounting::pdf.inventory.stock-transfer', [
+            'document' => $transfer,
+            'canSeeValue' => (bool) auth()->user()?->can('Stock Value View'),
+        ], $transfer->reference_no.'.pdf');
     }
 
+    /**
+     * سطر كيلو مجموعة السعر يُطبع بالكيلو، وقيمة السطور لمن يرى قيمة المخزون.
+     */
     public function stockAdjustment(StockAdjustment $adjustment)
     {
         $adjustment->loadMissing(['warehouse.translations', 'items.location', 'createdBy']);
 
-        return $this->streamPdf('accounting::pdf.inventory.stock-adjustment', ['document' => $adjustment], $adjustment->reference_no.'.pdf');
+        return $this->streamPdf('accounting::pdf.inventory.stock-adjustment', [
+            'document' => $adjustment,
+            'canSeeValue' => (bool) auth()->user()?->can('Stock Value View'),
+        ], $adjustment->reference_no.'.pdf');
     }
 
     /**

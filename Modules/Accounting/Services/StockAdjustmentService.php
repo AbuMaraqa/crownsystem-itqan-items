@@ -14,21 +14,28 @@ use Modules\Accounting\Enums\InventoryDocumentStatus;
 use Modules\Accounting\Enums\StockAdjustmentType;
 use Modules\Accounting\Enums\StockMovementType;
 use Modules\Accounting\Services\Concerns\PostsInventoryJournal;
+use Modules\Accounting\Support\GridLine;
 use Modules\Accounting\Support\StockKey;
 use Modules\Core\Services\ReferenceNumberService;
 use Modules\Items\Entities\Product;
+use Modules\Items\Support\PriceGroupSearch;
 
 /**
  * - رصيد افتتاحي: كميات موجبة بكلفتها؛ القيد من حـ/ المخزون الى حـ/ ارصدة افتتاحية.
  * - جرد: يُدخل العدد الفعلي، والفرق عن رصيد النظام لحظة الترحيل يُسجَّل زيادة او عجزاً.
  * - تسوية: كمية موجبة (زيادة) او سالبة (نقص، تلف...).
  * الزيادة والعجز يُقيَّدان على حساب «عجز وزيادة المخزون».
+ *
+ * سطر مجموعة السعر (category_finish_id بلا صنف) يحمل كيلو (التصنيف × اللون) وقيمته كما في
+ * دفتر المخزون: الكمية والوزن كيلو، والكلفة للكيلو. ألوانها سطور اصناف بالعدد بلا قيمة. في
+ * الرصيد الافتتاحي تُدخل كيلو المجموعة وكلفة الكيلو وعدد قطع كل لون، وفي الجرد يُوزن الكيلو
+ * وتُعدّ القطع.
  */
 class StockAdjustmentService
 {
     use PostsInventoryJournal;
 
-    private const RELATIONS = ['warehouse', 'items.product', 'items.location', 'journalEntry'];
+    private const RELATIONS = ['warehouse', 'items.product', 'items.categoryFinish', 'items.location', 'journalEntry'];
 
     public function create(array $data): StockAdjustment
     {
@@ -99,8 +106,8 @@ class StockAdjustmentService
 
             $outLines = $adjustment->items->filter(fn (StockAdjustmentItem $item) => (float) $item->quantity < 0);
             app(StockLevelService::class)->assertAvailable($adjustment->warehouse_id, $outLines->map(fn (StockAdjustmentItem $item) => [
-                'product_id' => $item->product_id,
-                'location_id' => $item->location_id,
+                ...StockKey::from($item)->attributes(),
+                'location_id' => $item->isPriceGroupLine() ? null : $item->location_id,
                 'quantity' => abs((float) $item->quantity),
             ])->values()->all());
 
@@ -111,8 +118,9 @@ class StockAdjustmentService
                     continue;
                 }
 
+                $isGroup = $item->isPriceGroupLine();
                 $common = [
-                    'product_id' => $item->product_id,
+                    ...StockKey::from($item)->attributes(),
                     'warehouse_id' => $adjustment->warehouse_id,
                     'quantity' => abs($quantity),
                     'date' => $date,
@@ -123,11 +131,14 @@ class StockAdjustmentService
                 ];
 
                 if ($quantity > 0) {
-                    $unitCost = match (true) {
-                        (float) $item->unit_cost > 0 => (float) $item->unit_cost,
-                        default => $this->fallbackCost($item->product),
-                    };
-                    $locationId = $item->location_id ?: $layout->primaryLocationId($item->product_id, $adjustment->warehouse_id);
+                    $unitCost = (float) $item->unit_cost > 0 ? (float) $item->unit_cost : $this->fallbackCost($item);
+
+                    if ($isGroup && $unitCost <= 0) {
+                        throw new DomainException(__('Enter the cost per kg of :group.', ['group' => $item->description]));
+                    }
+
+                    // كيلو المجموعة بلا رفوف؛ موقع الصنف الاساسي للاصناف فقط.
+                    $locationId = $isGroup ? null : ($item->location_id ?: $layout->primaryLocationId($item->product_id, $adjustment->warehouse_id));
 
                     $movement = $ledger->receive(array_merge($common, [
                         'location_id' => $locationId,
@@ -136,7 +147,7 @@ class StockAdjustmentService
                         'type' => $adjustment->type === StockAdjustmentType::OPENING ? StockMovementType::OPENING : StockMovementType::ADJUSTMENT_IN,
                     ]));
 
-                    if ($item->location_id) {
+                    if (! $isGroup && $item->location_id) {
                         $layout->rememberLocation($item->product_id, $adjustment->warehouse_id, (int) $item->location_id);
                     }
 
@@ -149,8 +160,9 @@ class StockAdjustmentService
                 }
 
                 $movements = $ledger->issue(array_merge($common, [
-                    'location_id' => $item->location_id,
-                    'weight' => null,
+                    'location_id' => $isGroup ? null : $item->location_id,
+                    // كيلو المجموعة وزنه هو كميته.
+                    'weight' => $isGroup ? abs($quantity) : null,
                     'type' => StockMovementType::ADJUSTMENT_OUT,
                 ]));
 
@@ -159,7 +171,7 @@ class StockAdjustmentService
                 $item->update([
                     'unit_cost' => round($cost / abs($quantity), 6),
                     'total_cost' => -$cost,
-                    'weight' => round((float) $movements->sum('weight'), 4),
+                    'weight' => -round((float) $movements->sum(fn (StockMovement $movement) => abs((float) $movement->weight)), 4),
                 ]);
             }
 
@@ -175,10 +187,16 @@ class StockAdjustmentService
                 ['account_id' => $offsetAccount, 'debit' => $decrease, 'credit' => $increase],
             ]);
 
+            $items = $adjustment->items()->with('product')->get();
+
             $adjustment->update([
                 'status' => InventoryDocumentStatus::POSTED->value(),
                 'total_cost' => round($increase - $decrease, 4),
-                'total_quantity' => round((float) $adjustment->items()->sum('quantity'), 4),
+                'total_quantity' => round((float) $items->sum('quantity'), 4),
+                'total_weight' => $this->documentWeight($items->map(fn (StockAdjustmentItem $item) => [
+                    'weight' => (float) $item->weight,
+                    'is_colour' => $this->isColourLine($item),
+                ])->all()),
                 'journal_entry_id' => $entry?->id,
                 'posted_at' => now(),
                 'posted_by' => auth()->id(),
@@ -211,7 +229,8 @@ class StockAdjustmentService
     }
 
     /**
-     * سطور ورقة الجرد: اصناف المخزن (او المختارة) مع رصيد النظام الحالي.
+     * سطور ورقة الجرد: اصناف المخزن (او المختارة) مع رصيد النظام الحالي، وسطر كيلو لكل مجموعة
+     * سعر لها رصيد في المخزن (او للمجموعة المحمّلة) قبل ألوانها: يُوزن الكيلو وتُعدّ القطع.
      *
      * @param  array<int, int>|null  $productIds
      * @return array<int, array<string, mixed>>
@@ -222,7 +241,7 @@ class StockAdjustmentService
         $ids = $productIds ?? ProductLocation::query()
             ->where('warehouse_id', $warehouse->id)
             ->pluck('product_id')
-            ->merge(StockBalance::query()->where('warehouse_id', $warehouse->id)->where('quantity', '!=', 0)->pluck('product_id'))
+            ->merge(StockBalance::query()->where('warehouse_id', $warehouse->id)->whereNotNull('product_id')->where('quantity', '!=', 0)->pluck('product_id'))
             ->unique()
             ->values()
             ->all();
@@ -235,33 +254,51 @@ class StockAdjustmentService
             ->get();
         $onHand = $levels->levels($products->pluck('id')->all(), $warehouse->id);
 
-        return $products->map(fn (Product $product) => [
+        $rows = $products->map(fn (Product $product) => [
             'product_id' => $product->id,
+            'category_finish_id' => null,
             'barcode' => $product->barcode,
             'description' => $product->name,
             'system_quantity' => $onHand[$product->id]['on_hand'] ?? 0,
             'counted_quantity' => null,
             'location_id' => null,
         ])->all();
+
+        $groupIds = $priceGroupId
+            ? [$priceGroupId]
+            : StockBalance::query()
+                ->where('warehouse_id', $warehouse->id)
+                ->whereNotNull('category_finish_id')
+                ->groupBy('category_finish_id')
+                ->havingRaw('ABS(SUM(quantity)) > 0.00005')
+                ->pluck('category_finish_id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+
+        return $this->withGroupRows($rows, $products, $groupIds, $warehouse->id);
     }
 
     /**
      * كشف الجرد في الشاشة: اصناف المخزن، او ألوان مجموعة سعر واحدة (التصنيف × اللون، تُعدّ
-     * بالقطعة)، دون الاصناف الموجودة في المستند.
+     * بالقطعة) مع سطر كيلو المجموعة، دون الاصناف والمجموعات الموجودة في المستند.
      *
      * @param  array<int, int|string>  $exceptProductIds
+     * @param  array<int, int|string>  $exceptGroupIds
      * @return list<array<string, mixed>>
      */
-    public function countSheetLines(Warehouse $warehouse, ?int $priceGroupId = null, array $exceptProductIds = []): array
+    public function countSheetLines(Warehouse $warehouse, ?int $priceGroupId = null, array $exceptProductIds = [], array $exceptGroupIds = []): array
     {
         $ids = $priceGroupId
             ? Product::query()->where('category_finish_id', $priceGroupId)->pluck('id')->all()
             : null;
         $except = array_map('intval', $exceptProductIds);
+        $exceptGroups = array_map('intval', $exceptGroupIds);
 
         return array_values(array_map(
             fn (array $row) => array_merge($row, ['quantity' => null, 'unit_cost' => null]),
-            array_filter($this->countSheet($warehouse, $ids), fn (array $row) => ! in_array((int) $row['product_id'], $except, true)),
+            array_filter($this->countSheet($warehouse, $ids, $priceGroupId), fn (array $row) => $row['product_id'] !== null
+                ? ! in_array((int) $row['product_id'], $except, true)
+                : ! in_array((int) $row['category_finish_id'], $exceptGroups, true)),
         ));
     }
 
@@ -277,6 +314,7 @@ class StockAdjustmentService
 
         return [
             'product_id' => $product->id,
+            'category_finish_id' => null,
             'barcode' => $product->barcode,
             'description' => $product->name,
             'location_id' => null,
@@ -287,32 +325,120 @@ class StockAdjustmentService
         ];
     }
 
+    /**
+     * سطر كيلو مجموعة سعر يُضاف في الشاشة: الكيلو يُكتب (او يُوزن في الجرد)، ومعه رصيد كيلو
+     * المجموعة في المخزن. متوسط كلفة الكيلو (اقتراحاً) يضيفه المتحكم لمن يرى قيمة المخزون.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function newGroupLine(int $categoryFinishId, ?int $warehouseId): ?array
+    {
+        $label = PriceGroupSearch::labels([$categoryFinishId])[$categoryFinishId] ?? null;
+
+        if ($label === null) {
+            return null;
+        }
+
+        return [
+            'product_id' => null,
+            'category_finish_id' => $categoryFinishId,
+            'barcode' => null,
+            'description' => $label,
+            'location_id' => null,
+            'quantity' => null,
+            'counted_quantity' => null,
+            'system_quantity' => $warehouseId ? app(StockLedgerService::class)->groupOnHand($categoryFinishId, $warehouseId) : 0,
+            'unit_cost' => null,
+        ];
+    }
+
+    /**
+     * سطر كيلو لكل مجموعة قبل اول لون منها في الكشف؛ مجموعة بلا لون في الكشف آخره.
+     *
+     * @param  array<int, array<string, mixed>>  $rows
+     * @param  \Illuminate\Support\Collection<int, Product>  $products
+     * @param  array<int, int>  $groupIds
+     * @return array<int, array<string, mixed>>
+     */
+    private function withGroupRows(array $rows, $products, array $groupIds, int $warehouseId): array
+    {
+        $groupIds = array_values(array_unique(array_filter($groupIds)));
+
+        if ($groupIds === []) {
+            return $rows;
+        }
+
+        $ledger = app(StockLedgerService::class);
+        $labels = PriceGroupSearch::labels($groupIds);
+        $groupRow = fn (int $groupId) => [
+            'product_id' => null,
+            'category_finish_id' => $groupId,
+            'barcode' => null,
+            'description' => $labels[$groupId] ?? '#'.$groupId,
+            'system_quantity' => $ledger->groupOnHand($groupId, $warehouseId),
+            'counted_quantity' => null,
+            'location_id' => null,
+        ];
+        $groupOf = $products->pluck('category_finish_id', 'id')->all();
+        $placed = [];
+        $result = [];
+
+        foreach ($rows as $row) {
+            $groupId = (int) ($groupOf[$row['product_id']] ?? 0);
+
+            if ($groupId && in_array($groupId, $groupIds, true) && ! isset($placed[$groupId])) {
+                $result[] = $groupRow($groupId);
+                $placed[$groupId] = true;
+            }
+
+            $result[] = $row;
+        }
+
+        foreach ($groupIds as $groupId) {
+            if (! isset($placed[$groupId]) && isset($labels[$groupId])) {
+                $result[] = $groupRow($groupId);
+            }
+        }
+
+        return $result;
+    }
+
     private function captureSystemQuantities(StockAdjustment $adjustment): void
     {
         $ledger = app(StockLedgerService::class);
 
         foreach ($adjustment->items as $item) {
-            $system = $ledger->onHand($item->product_id, $adjustment->warehouse_id, $item->location_id ?: null);
+            $isGroup = $item->isPriceGroupLine();
+            $system = $isGroup
+                ? $ledger->groupOnHand((int) $item->category_finish_id, $adjustment->warehouse_id)
+                : $ledger->onHand($item->product_id, $adjustment->warehouse_id, $item->location_id ?: null);
             $difference = round((float) $item->counted_quantity - $system, 4);
 
             $item->update([
                 'system_quantity' => $system,
                 'quantity' => $difference,
-                'weight' => $this->stockWeight($item->product, $difference),
+                'weight' => $isGroup ? $difference : $this->stockWeight($item->product, $difference),
             ]);
         }
 
         $adjustment->load('items.product');
     }
 
-    private function fallbackCost(?Product $product): float
+    /**
+     * التكلفة من المشتريات الفعلية فقط؛ لا سعر تكلفة يُكتب في بطاقة الصنف. سطر المجموعة: متوسط
+     * كلفة كيلو المجموعة.
+     */
+    private function fallbackCost(StockAdjustmentItem|Product|null $source): float
     {
-        if (! $product) {
-            return 0;
+        $ledger = app(StockLedgerService::class);
+
+        if ($source instanceof StockAdjustmentItem) {
+            return $source->isPriceGroupLine()
+                ? $ledger->groupAverageCost((int) $source->category_finish_id)
+                : $this->fallbackCost($source->product);
         }
 
-        // التكلفة من المشتريات الفعلية فقط؛ لا سعر تكلفة يُكتب في بطاقة الصنف.
-        return app(StockLedgerService::class)->averageCost($product->id);
+        return $source ? $ledger->averageCost($source->id) : 0;
     }
 
     private function normalizeHeader(array $data): array
@@ -338,10 +464,32 @@ class StockAdjustmentService
     {
         $type = StockAdjustmentType::from($header['type']);
         $products = Product::query()->with('translations')->whereIn('id', collect($items)->pluck('product_id')->filter())->get()->keyBy('id');
+        $groupLabels = PriceGroupSearch::labels(collect($items)->map(fn ($item) => GridLine::groupId((array) $item))->filter()->all());
         $ledger = app(StockLedgerService::class);
         $normalized = [];
+        $countedGroups = [];
 
         foreach (array_values($items) as $index => $item) {
+            $this->assertOneOwner($item);
+            $groupId = GridLine::groupId($item);
+
+            if ($groupId !== null) {
+                $row = $this->normalizeGroupItem($item, $groupId, $groupLabels[$groupId] ?? null, $type, $header['warehouse_id'], $index);
+
+                if ($row === null) {
+                    continue;
+                }
+
+                if ($type === StockAdjustmentType::COUNT && isset($countedGroups[$groupId])) {
+                    throw new DomainException(__(':group is counted more than once.', ['group' => $row['description']]));
+                }
+
+                $countedGroups[$groupId] = true;
+                $normalized[] = $row;
+
+                continue;
+            }
+
             $product = $products->get((int) ($item['product_id'] ?? 0));
 
             if (! $product) {
@@ -387,7 +535,9 @@ class StockAdjustmentService
                 throw new DomainException(__('Unit cost cannot be negative.'));
             }
 
-            if ($ledger->isGroupPiece(StockKey::product((int) $product->id))) {
+            $isColour = $ledger->isGroupPiece(StockKey::product((int) $product->id));
+
+            if ($isColour) {
                 // لون المقطع في مجموعة سعر يتحرك بالعدد بلا قيمة؛ الكيلو وقيمته على مجموعته.
                 $unitCost = 0.0;
             } else {
@@ -405,6 +555,7 @@ class StockAdjustmentService
             $normalized[] = [
                 'id' => $item['id'] ?? null,
                 'product_id' => $product->id,
+                'category_finish_id' => null,
                 'location_id' => $locationId,
                 'system_quantity' => $system,
                 'counted_quantity' => $counted,
@@ -418,6 +569,7 @@ class StockAdjustmentService
                 'notes' => $item['notes'] ?? null,
                 'sort_order' => $index,
                 'created_by' => auth()->id(),
+                'is_colour' => $isColour,
             ];
         }
 
@@ -428,11 +580,110 @@ class StockAdjustmentService
         return $normalized;
     }
 
+    /**
+     * سطر كيلو مجموعة سعر: الافتتاحي كيلو موجب بكلفة الكيلو المكتوبة او متوسط المجموعة، والجرد
+     * الكيلو الموزون مقابل رصيد كيلو المجموعة في المخزن، والتسوية كيلو موجب او سالب. null = سطر فارغ.
+     *
+     * @param  array<string, mixed>  $item
+     * @return array<string, mixed>|null
+     */
+    private function normalizeGroupItem(array $item, int $groupId, ?string $label, StockAdjustmentType $type, int $warehouseId, int $index): ?array
+    {
+        if ($label === null) {
+            throw new DomainException(__('The selected price group no longer exists.'));
+        }
+
+        $ledger = app(StockLedgerService::class);
+        $counted = null;
+        $system = null;
+
+        if ($type === StockAdjustmentType::COUNT) {
+            if (($item['counted_quantity'] ?? '') === '' || $item['counted_quantity'] === null) {
+                return null;
+            }
+
+            $counted = $this->decimal($item['counted_quantity']);
+
+            if ($counted < 0) {
+                throw new DomainException(__('Counted quantity cannot be negative.'));
+            }
+
+            $system = $ledger->groupOnHand($groupId, $warehouseId);
+            $quantity = round($counted - $system, 4);
+        } else {
+            $quantity = $this->decimal($item['quantity'] ?? 0);
+
+            if ($type === StockAdjustmentType::OPENING && $quantity <= 0) {
+                throw new DomainException(__('Enter the opening kg of :group.', ['group' => $label]));
+            }
+
+            if ($quantity == 0) {
+                return null;
+            }
+        }
+
+        $unitCost = $this->decimal($item['unit_cost'] ?? 0, 0, 6);
+
+        if ($unitCost < 0) {
+            throw new DomainException(__('Unit cost cannot be negative.'));
+        }
+
+        if ($unitCost == 0) {
+            $unitCost = $ledger->groupAverageCost($groupId);
+        }
+
+        if ($quantity > 0 && $unitCost == 0) {
+            throw new DomainException(__('Enter the cost per kg of :group.', ['group' => $label]));
+        }
+
+        return [
+            'id' => $item['id'] ?? null,
+            'product_id' => null,
+            'category_finish_id' => $groupId,
+            'location_id' => null,
+            'system_quantity' => $system,
+            'counted_quantity' => $counted,
+            'barcode' => null,
+            'description' => $label,
+            'quantity' => $quantity,
+            'piece_length' => 0,
+            'weight' => $quantity,
+            'unit_cost' => $unitCost,
+            'total_cost' => round($quantity * $unitCost, 4),
+            'notes' => $item['notes'] ?? null,
+            'sort_order' => $index,
+            'created_by' => auth()->id(),
+            'is_colour' => false,
+        ];
+    }
+
+    /**
+     * السطر صنف او مجموعة سعر، لا كلاهما ولا ايّ منهما.
+     *
+     * @param  array<string, mixed>  $item
+     */
+    private function assertOneOwner(array $item): void
+    {
+        if (filled($item['product_id'] ?? null) && filled($item['category_finish_id'] ?? null)) {
+            throw new DomainException(__('A line is either an item or a price group, not both.'));
+        }
+
+        if (! GridLine::hasOwner($item)) {
+            throw new DomainException(__('Each line needs an item or a price group.'));
+        }
+    }
+
+    private function isColourLine(StockAdjustmentItem $item): bool
+    {
+        return ! $item->isPriceGroupLine() && $item->product_id
+            && app(StockLedgerService::class)->isGroupPiece(StockKey::product((int) $item->product_id));
+    }
+
     private function totals(array $items): array
     {
         return [
             'total_quantity' => round(array_sum(array_column($items, 'quantity')), 4),
-            'total_weight' => round(array_sum(array_column($items, 'weight')), 4),
+            'total_weight' => $this->documentWeight($items),
             'total_cost' => round(array_sum(array_column($items, 'total_cost')), 4),
         ];
     }
@@ -442,7 +693,7 @@ class StockAdjustmentService
         $adjustment->items()->delete();
 
         foreach ($items as $item) {
-            unset($item['id']);
+            unset($item['id'], $item['is_colour']);
             $adjustment->items()->create($item);
         }
     }

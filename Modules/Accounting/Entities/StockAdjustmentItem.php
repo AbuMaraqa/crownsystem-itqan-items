@@ -4,13 +4,17 @@ namespace Modules\Accounting\Entities;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Modules\Accounting\Entities\Concerns\HasPriceGroup;
 use Modules\Accounting\Entities\Concerns\IsInventoryDocumentLine;
 
 /**
  * quantity موجبة = زيادة، سالبة = نقص. في الجرد تُحسب = العدد الفعلي − رصيد النظام عند الترحيل.
+ * سطر مجموعة السعر (category_finish_id بلا صنف): الكمية والوزن كيلو المجموعة، والكلفة للكيلو؛
+ * ألوانها سطور اصناف بالعدد بلا قيمة.
  */
 class StockAdjustmentItem extends Model
 {
+    use HasPriceGroup;
     use IsInventoryDocumentLine;
 
     protected $fillable = [

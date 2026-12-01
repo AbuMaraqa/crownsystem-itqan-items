@@ -111,6 +111,17 @@ trait PostsInventoryJournal
         return round($quantity * $this->weightPerUnit($product), 4);
     }
 
+    /**
+     * وزن مستند مخزن (تسوية، تحويل): كيلو سطور مجموعات السعر ووزن الاصناف الاخرى؛ وزن ألوان
+     * المقاطع محسوب للمعلومة فقط فلا يُجمع مرتين مع كيلو مجموعتها.
+     *
+     * @param  array<int, array{weight: float|int|string, is_colour: bool}>  $items
+     */
+    protected function documentWeight(array $items): float
+    {
+        return round(array_sum(array_map(fn (array $item) => $item['is_colour'] ? 0.0 : (float) $item['weight'], $items)), 4);
+    }
+
     protected function decimal(mixed $value, float $default = 0, int $scale = 4): float
     {
         if ($value === null || $value === '') {

@@ -11,6 +11,7 @@ use Modules\Accounting\Http\Controllers\Admin\Inventory\StockFollowUpController;
 use Modules\Accounting\Http\Controllers\Admin\Inventory\StockTransferController;
 use Modules\Accounting\Http\Controllers\Admin\Inventory\WarehouseLayoutController;
 use Modules\Accounting\Http\Controllers\InventoryPrintController;
+use Modules\Accounting\Http\Middleware\AuthorizeAnyPermission;
 use Modules\Accounting\Support\StockLimits;
 
 Route::middleware(['auth', 'verified'])->group(function () {
@@ -97,6 +98,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
                     Route::get('/warehouse', 'warehouse')->name('warehouse')->can('Stock Transfer View List');
                     Route::get('/products', 'products')->name('products')->can('Stock Transfer View List');
                     Route::get('/line', 'line')->name('line')->can('Stock Transfer View List');
+                    Route::get('/price-groups', 'priceGroups')->name('price-groups')
+                        ->middleware(AuthorizeAnyPermission::class.':Stock Transfer Create,Stock Transfer Update');
                     Route::get('/{stockTransfer}', 'edit')->whereNumber('stockTransfer')->name('edit')->can('Stock Transfer View List');
                     Route::put('/{stockTransfer}', 'update')->whereNumber('stockTransfer')->name('update')->can('Stock Transfer Update');
                     Route::post('/{stockTransfer}/post', 'post')->whereNumber('stockTransfer')->name('post')->can('Stock Transfer Post');

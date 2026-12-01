@@ -23,6 +23,7 @@ use Modules\Accounting\Http\Requests\Admin\Inventory\StockAdjustmentRequest;
 use Modules\Accounting\Repositories\Contracts\StockAdjustmentRepositoryInterface;
 use Modules\Accounting\Services\InventoryPdfService;
 use Modules\Accounting\Services\StockAdjustmentService;
+use Modules\Accounting\Services\StockLedgerService;
 use Modules\Accounting\Support\InventoryLines;
 use Modules\Accounting\Support\SelectOptions;
 use Modules\Accounting\Support\StatusBadge;
@@ -122,9 +123,11 @@ class StockAdjustmentController extends Controller
     public function edit(int $stockAdjustment): Response
     {
         $adjustment = $this->adjustments->findForPage($stockAdjustment);
+        // سطر كيلو مجموعة السعر: product_id فارغ، والكمية كيلو؛ group_row و group_label من byPriceGroup.
         $lines = InventoryLines::byPriceGroup($adjustment->items->map(fn (StockAdjustmentItem $item) => [
             'id' => $item->id,
             'product_id' => $item->product_id,
+            'category_finish_id' => $item->category_finish_id,
             'barcode' => $item->barcode,
             'description' => $item->description,
             'location_id' => $item->location_id,
@@ -132,6 +135,7 @@ class StockAdjustmentController extends Controller
             'quantity' => (float) $item->quantity,
             'counted_quantity' => $item->counted_quantity !== null ? (float) $item->counted_quantity : null,
             'system_quantity' => $item->system_quantity !== null ? (float) $item->system_quantity : null,
+            'weight' => (float) $item->weight,
             'unit_cost' => (float) $item->unit_cost,
             'notes' => $item->notes,
         ])->all());
@@ -211,13 +215,19 @@ class StockAdjustmentController extends Controller
     }
 
     /**
-     * عند تغيير المخزن: مواقعه ورصيد النظام لكل صنف فيه.
+     * عند تغيير المخزن: مواقعه ورصيد النظام لكل صنف فيه، ورصيد كيلو مجموعات السعر (group_ids[]).
      */
     public function warehouse(Request $request): JsonResponse
     {
-        $data = $request->validate(['warehouse_id' => ['nullable', 'integer'], 'product_ids' => ['array', 'max:5000'], 'product_ids.*' => ['integer']]);
+        $data = $request->validate([
+            'warehouse_id' => ['nullable', 'integer'],
+            'product_ids' => ['array', 'max:5000'],
+            'product_ids.*' => ['integer'],
+            'group_ids' => ['array', 'max:2000'],
+            'group_ids.*' => ['integer'],
+        ]);
 
-        return response()->json(InventoryLines::warehouseContext($data['warehouse_id'] ?? null, $data['product_ids'] ?? []));
+        return response()->json(InventoryLines::warehouseContext($data['warehouse_id'] ?? null, $data['product_ids'] ?? [], $data['group_ids'] ?? []));
     }
 
     public function products(Request $request): JsonResponse
@@ -226,15 +236,32 @@ class StockAdjustmentController extends Controller
     }
 
     /**
-     * سطر الصنف المختار حسب نوع المستند (الجرد يبدأ العدد بواحد) برصيد النظام.
+     * سطر الصنف المختار حسب نوع المستند (الجرد يبدأ العدد بواحد) برصيد النظام، او سطر كيلو
+     * مجموعة سعر (category_finish_id) برصيد كيلو المجموعة، ومتوسط كلفة الكيلو لمن يرى قيمة المخزون.
      */
     public function line(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'product_id' => ['required', 'integer'],
+            'product_id' => ['nullable', 'integer', 'required_without:category_finish_id'],
+            'category_finish_id' => ['nullable', 'integer'],
             'type' => ['required', Rule::enum(StockAdjustmentType::class)],
             'warehouse_id' => ['nullable', 'integer'],
         ]);
+
+        if (blank($data['product_id'] ?? null)) {
+            $line = $this->service->newGroupLine((int) $data['category_finish_id'], $data['warehouse_id'] ?? null);
+
+            if (! $line) {
+                return response()->json(null);
+            }
+
+            $line['average_cost'] = auth()->user()?->can('Stock Value View')
+                ? app(StockLedgerService::class)->groupAverageCost((int) $data['category_finish_id'])
+                : null;
+
+            return response()->json(InventoryLines::byPriceGroup([$line])[0]);
+        }
+
         $product = Product::query()->with('translations')->find($data['product_id']);
 
         if (! $product || $product->isService()) {
@@ -247,7 +274,8 @@ class StockAdjustmentController extends Controller
     }
 
     /**
-     * كشف الجرد: اصناف المخزن، او ألوان مجموعة سعر واحدة، دون الموجود في المستند.
+     * كشف الجرد: اصناف المخزن وسطور كيلو مجموعاتها، او مجموعة سعر واحدة (سطر كيلوها وألوانها)،
+     * دون الاصناف (except[]) والمجموعات (except_groups[]) الموجودة في المستند.
      */
     public function countSheet(Request $request): JsonResponse
     {
@@ -256,10 +284,12 @@ class StockAdjustmentController extends Controller
             'price_group_id' => ['nullable', 'integer'],
             'except' => ['array'],
             'except.*' => ['integer'],
+            'except_groups' => ['array'],
+            'except_groups.*' => ['integer'],
         ]);
         $warehouse = Warehouse::query()->findOrFail($data['warehouse_id']);
 
-        return response()->json(InventoryLines::byPriceGroup($this->service->countSheetLines($warehouse, $data['price_group_id'] ?? null, $data['except'] ?? [])));
+        return response()->json(InventoryLines::byPriceGroup($this->service->countSheetLines($warehouse, $data['price_group_id'] ?? null, $data['except'] ?? [], $data['except_groups'] ?? [])));
     }
 
     /**
@@ -287,7 +317,7 @@ class StockAdjustmentController extends Controller
         return [
             'warehouseOptions' => SelectOptions::from(Warehouse::options()),
             'typeOptions' => SelectOptions::from(StockAdjustmentType::options()),
-            'context' => InventoryLines::warehouseContext($warehouseId, array_column($lines, 'product_id')),
+            'context' => InventoryLines::warehouseContext($warehouseId, array_column($lines, 'product_id'), InventoryLines::groupIds($lines)),
             'canSeeCost' => (bool) auth()->user()?->can('Stock Value View'),
         ];
     }
