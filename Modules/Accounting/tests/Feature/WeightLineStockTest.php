@@ -21,6 +21,7 @@ use Modules\Accounting\Entities\StockMovement;
 use Modules\Accounting\Entities\Warehouse;
 use Modules\Accounting\Enums\AccountingPeriodStatus;
 use Modules\Accounting\Enums\SalesOrderStatus;
+use Modules\Accounting\Enums\StockMovementType;
 use Modules\Accounting\Services\DeliveryNoteService;
 use Modules\Accounting\Services\GoodsReceiptService;
 use Modules\Accounting\Services\InventoryAccounts;
@@ -594,6 +595,94 @@ class WeightLineStockTest extends TestCase
     }
 
     // ------------------------------------------------------------ transfers and adjustments
+
+    /**
+     * لون المقطع يدخل بالعدد بقيمة صفر، فرصيده الافتتاحي لا يطلب تكلفة وحدة ولا يُسجّل قيداً.
+     */
+    public function test_an_opening_balance_of_colour_pieces_needs_no_unit_cost_and_books_no_journal(): void
+    {
+        $service = app(StockAdjustmentService::class);
+        $adjustment = $service->post($service->create([
+            'type' => 'opening',
+            'warehouse_id' => $this->warehouse->id,
+            'items' => [['product_id' => $this->piece->id, 'quantity' => 5, 'unit_cost' => 9]],
+        ]));
+
+        $this->assertSame(5.0, $this->onHand($this->piece));
+        $this->assertSame(0.0, $this->valueOf($this->piece));
+        $this->assertSame(0.0, (float) $adjustment->total_cost);
+        $this->assertSame(0.0, (float) $adjustment->items->sole()->unit_cost);
+        $this->assertSame(0.0, (float) $adjustment->items->sole()->total_cost);
+        $this->assertNull($adjustment->journal_entry_id, 'A zero-value adjustment books no journal.');
+        $this->assertSame(0.0, $this->balance($this->warehouseAccount()));
+        $this->assertSame(0.0, $this->totalBalance());
+
+        // بلا تكلفة مكتوبة ايضاً: لا رفض «أدخل تكلفة الوحدة».
+        $increase = $service->post($service->create([
+            'type' => 'adjustment',
+            'warehouse_id' => $this->warehouse->id,
+            'items' => [['product_id' => $this->piece->id, 'quantity' => 2]],
+        ]));
+
+        $this->assertSame(7.0, $this->onHand($this->piece));
+        $this->assertNull($increase->journal_entry_id);
+    }
+
+    /**
+     * صنف عادي بلا تكلفة شراء ما زال يطلب تكلفة وحدته في الرصيد الافتتاحي.
+     */
+    public function test_an_opening_balance_of_an_ordinary_item_without_a_cost_is_still_refused(): void
+    {
+        $item = $this->product('برغي');
+
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage(__('Enter the unit cost of :item: it has no purchase cost yet.', ['item' => $item->name]));
+
+        app(StockAdjustmentService::class)->create([
+            'type' => 'opening',
+            'warehouse_id' => $this->warehouse->id,
+            'items' => [['product_id' => $item->id, 'quantity' => 2]],
+        ]);
+    }
+
+    /**
+     * تسوية مختلطة: قيد المخزون يساوي مجموع قيمة حركات الدفتر للمستند.
+     * زيادة صنف 3 × 7 = 21، ولون 4 قطع بلا قيمة (التكلفة المكتوبة 9 لا تُعتمد)، وعجز صنف 2 × 5 = 10.
+     */
+    public function test_a_mixed_adjustment_books_exactly_the_value_of_its_ledger_movements(): void
+    {
+        $screws = $this->product('براغي');
+        $handles = $this->product('مقابض');
+        app(StockLedgerService::class)->receive([
+            'product_id' => $handles->id, 'warehouse_id' => $this->warehouse->id, 'quantity' => 10, 'unit_cost' => 5,
+            'type' => StockMovementType::OPENING, 'date' => now()->toDateString(),
+        ]);
+
+        $service = app(StockAdjustmentService::class);
+        $adjustment = $service->post($service->create([
+            'type' => 'adjustment',
+            'warehouse_id' => $this->warehouse->id,
+            'items' => [
+                ['product_id' => $screws->id, 'quantity' => 3, 'unit_cost' => 7],
+                ['product_id' => $this->piece->id, 'quantity' => 4, 'unit_cost' => 9],
+                ['product_id' => $handles->id, 'quantity' => -2],
+            ],
+        ]));
+
+        $ledgerValue = round((float) StockMovement::query()
+            ->where('sourceable_type', $adjustment->getMorphClass())
+            ->where('sourceable_id', $adjustment->id)
+            ->sum('total_cost'), 4);
+        $inventoryLines = $adjustment->journalEntry->lines()->where('account_id', $this->warehouseAccount())->get();
+        $journalValue = round((float) $inventoryLines->sum('debit') - (float) $inventoryLines->sum('credit'), 4);
+
+        $this->assertSame(11.0, $ledgerValue);
+        $this->assertSame($ledgerValue, $journalValue, 'Inventory journal = Σ ledger movement value.');
+        $this->assertSame(11.0, (float) $adjustment->total_cost);
+        $this->assertSame([21.0, 0.0, -10.0], $adjustment->items->sortBy('sort_order')->map(fn ($item) => (float) $item->total_cost)->values()->all());
+        $this->assertSame(4.0, $this->onHand($this->piece));
+        $this->assertSame(0.0, $this->totalBalance());
+    }
 
     // ------------------------------------------------------------ readers
 

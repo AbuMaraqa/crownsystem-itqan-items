@@ -13,6 +13,7 @@ use Modules\Accounting\database\seeders\DefaultChartOfAccountsSeeder;
 use Modules\Accounting\Entities\Account;
 use Modules\Accounting\Entities\AccountingPeriod;
 use Modules\Accounting\Entities\FiscalYear;
+use Modules\Accounting\Entities\JournalEntry;
 use Modules\Accounting\Entities\ProductionOrder;
 use Modules\Accounting\Entities\SalesOrder;
 use Modules\Accounting\Entities\StockMovement;
@@ -289,6 +290,84 @@ class ProductionOrderPagesTest extends TestCase
         $this->assertSame(123.0, (float) $outputs[1]->total_cost);
         $this->assertSame(2.0, $this->onHand($this->finished));
         $this->assertSame(3.0, $this->onHand($other));
+    }
+
+    /**
+     * صنف منتج بكمية صفر: المسودة تُحفظ به، والترحيل يُرفض كله فلا تخرج المواد ولا يُسجَّل قيد
+     * ولا تتغير الحالة؛ وبعد كتابة الكمية يُرحَّل الأمر عادياً.
+     */
+    public function test_completing_with_a_produced_item_of_zero_quantity_is_refused_and_posts_nothing(): void
+    {
+        $this->signIn();
+        $salesOrder = $this->salesOrder();
+        $other = ConsolidatedTestFactory::product();
+        $outputs = [['product_id' => $this->finished->id, 'quantity' => 4], ['product_id' => $other->id, 'quantity' => 0]];
+
+        $this->post(route('accounting.production-orders.store'), $this->payload($salesOrder, ['outputs' => $outputs]))->assertRedirect();
+
+        $order = ProductionOrder::query()->firstOrFail();
+        $this->assertCount(2, $order->outputs, 'A draft keeps its zero-quantity produced item.');
+        $material = Product::query()->findOrFail($salesOrder->items()->value('product_id'));
+        $this->stock($material, 4, 8);
+        $movements = StockMovement::query()->count();
+
+        $empty = $order->outputs->firstWhere('product_id', $other->id);
+        $this->post(route('accounting.production-orders.complete', $order))
+            ->assertSessionHas('error', __('Enter the quantity of the produced item ":item" before posting.', ['item' => $empty->product?->name ?? $empty->description]));
+
+        $order->refresh();
+        $this->assertSame(ProductionOrderStatus::DRAFT, $order->status);
+        $this->assertNull($order->journal_entry_id);
+        $this->assertSame(0, JournalEntry::query()->where('sourceable_type', ProductionOrder::class)->where('sourceable_id', $order->id)->count());
+        $this->assertSame($movements, StockMovement::query()->count(), 'No stock movement is written.');
+        $this->assertSame(4.0, $this->onHand($material));
+        $this->assertSame(0.0, $this->onHand($this->finished));
+
+        // بكمية للصنف الثاني يُرحَّل الأمر: 182 = 32 + 150 تتوزع 4 : 1.
+        $outputs[1]['quantity'] = 1;
+        $this->assertActionDone($this->post(route('accounting.production-orders.complete', $order), $this->payload($salesOrder, ['outputs' => $outputs])));
+        $order->refresh();
+        $this->assertSame(ProductionOrderStatus::COMPLETED, $order->status);
+        $this->assertNotNull($order->journal_entry_id);
+        $this->assertSame(1.0, $this->onHand($other));
+        $this->assertSame(182.0, round((float) StockMovement::query()->where('type', StockMovementType::PRODUCTION_IN->value)->sum('total_cost'), 4));
+    }
+
+    /**
+     * حارس اخير: ان لم يدخل الدفترَ ما يساوي التكلفة الكلية يُرفض الترحيل كله، فلا يفترق القيد عن
+     * قيمة المخزون بصمت.
+     */
+    public function test_completion_is_refused_when_the_received_value_differs_from_the_total_cost(): void
+    {
+        $this->signIn();
+        $salesOrder = $this->salesOrder();
+        $this->post(route('accounting.production-orders.store'), $this->payload($salesOrder))->assertRedirect();
+        $order = ProductionOrder::query()->firstOrFail();
+        $material = Product::query()->findOrFail($salesOrder->items()->value('product_id'));
+        $this->stock($material, 4, 8);
+        $movements = StockMovement::query()->count();
+
+        // دفتر يُدخل الصنف المنتج بنصف قيمته.
+        $this->app->instance(StockLedgerService::class, new class extends StockLedgerService
+        {
+            public function receive(array $data): StockMovement
+            {
+                if ($data['type'] === StockMovementType::PRODUCTION_IN && isset($data['total_cost'])) {
+                    $data['total_cost'] = round((float) $data['total_cost'] / 2, 4);
+                }
+
+                return parent::receive($data);
+            }
+        });
+
+        $this->post(route('accounting.production-orders.complete', $order))
+            ->assertSessionHas('error', __('The stock value of the produced items does not match the production cost; nothing was posted.'));
+
+        $order->refresh();
+        $this->assertSame(ProductionOrderStatus::DRAFT, $order->status);
+        $this->assertNull($order->journal_entry_id);
+        $this->assertSame($movements, StockMovement::query()->count());
+        $this->assertSame(4.0, $this->onHand($material));
     }
 
     /**

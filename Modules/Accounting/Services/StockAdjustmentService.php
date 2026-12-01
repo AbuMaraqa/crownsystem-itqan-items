@@ -14,6 +14,7 @@ use Modules\Accounting\Enums\InventoryDocumentStatus;
 use Modules\Accounting\Enums\StockAdjustmentType;
 use Modules\Accounting\Enums\StockMovementType;
 use Modules\Accounting\Services\Concerns\PostsInventoryJournal;
+use Modules\Accounting\Support\StockKey;
 use Modules\Core\Services\ReferenceNumberService;
 use Modules\Items\Entities\Product;
 
@@ -128,7 +129,7 @@ class StockAdjustmentService
                     };
                     $locationId = $item->location_id ?: $layout->primaryLocationId($item->product_id, $adjustment->warehouse_id);
 
-                    $ledger->receive(array_merge($common, [
+                    $movement = $ledger->receive(array_merge($common, [
                         'location_id' => $locationId,
                         'weight' => abs((float) $item->weight),
                         'unit_cost' => $unitCost,
@@ -139,9 +140,10 @@ class StockAdjustmentService
                         $layout->rememberLocation($item->product_id, $adjustment->warehouse_id, (int) $item->location_id);
                     }
 
-                    $cost = round(abs($quantity) * $unitCost, 4);
+                    // القيد بقيمة ما دخل الدفتر فعلاً: لون المقطع في مجموعة سعر يدخل بالعدد بقيمة صفر.
+                    $cost = round((float) $movement->total_cost, 4);
                     $increase += $cost;
-                    $item->update(['unit_cost' => $unitCost, 'total_cost' => $cost]);
+                    $item->update(['unit_cost' => (float) $movement->unit_cost, 'total_cost' => $cost]);
 
                     continue;
                 }
@@ -385,14 +387,19 @@ class StockAdjustmentService
                 throw new DomainException(__('Unit cost cannot be negative.'));
             }
 
-            if ($unitCost == 0) {
-                $unitCost = $this->fallbackCost($product);
-            }
+            if ($ledger->isGroupPiece(StockKey::product((int) $product->id))) {
+                // لون المقطع في مجموعة سعر يتحرك بالعدد بلا قيمة؛ الكيلو وقيمته على مجموعته.
+                $unitCost = 0.0;
+            } else {
+                if ($unitCost == 0) {
+                    $unitCost = $this->fallbackCost($product);
+                }
 
-            // المخزون الداخل يُقيَّم بتكلفته (مبدأ التكلفة التاريخية): صنف لم يُشترَ بعد لا متوسط
-            // تكلفة له، فتُكتب تكلفة وحدته في السطر بدل ادخاله بقيمة صفر.
-            if ($quantity > 0 && $unitCost == 0) {
-                throw new DomainException(__('Enter the unit cost of :item: it has no purchase cost yet.', ['item' => $product->name]));
+                // المخزون الداخل يُقيَّم بتكلفته (مبدأ التكلفة التاريخية): صنف لم يُشترَ بعد لا متوسط
+                // تكلفة له، فتُكتب تكلفة وحدته في السطر بدل ادخاله بقيمة صفر.
+                if ($quantity > 0 && $unitCost == 0) {
+                    throw new DomainException(__('Enter the unit cost of :item: it has no purchase cost yet.', ['item' => $product->name]));
+                }
             }
 
             $normalized[] = [
