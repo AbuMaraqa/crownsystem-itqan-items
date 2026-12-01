@@ -12,7 +12,7 @@ import DocumentMeta from '../parts/DocumentMeta.vue';
 import type { DocumentRecord } from '../parts/types';
 import { useDocumentActions } from '../parts/useDocumentActions';
 import StockTransferFields from './StockTransferFields.vue';
-import type { TransferForm, TransferPageProps } from './types';
+import { transferPayload, type TransferForm, type TransferPageProps } from './types';
 
 defineOptions({ layout: AdminLayout });
 
@@ -35,7 +35,7 @@ const actions = useDocumentActions('transfers', form, () => props.record.id, {
     postLabel: t('Post Transfer'),
     cancelQuestion: t('Cancel this transfer? The stock will be returned.'),
     cancelLabel: t('Cancel Transfer'),
-});
+}, transferPayload);
 </script>
 
 <template>

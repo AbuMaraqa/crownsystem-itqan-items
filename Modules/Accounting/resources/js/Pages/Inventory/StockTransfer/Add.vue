@@ -9,7 +9,7 @@ import { route } from '@/lib/route';
 import DocumentActions from '../parts/DocumentActions.vue';
 import { useDocumentActions } from '../parts/useDocumentActions';
 import StockTransferFields from './StockTransferFields.vue';
-import type { TransferForm, TransferPageProps } from './types';
+import { transferPayload, type TransferForm, type TransferPageProps } from './types';
 
 defineOptions({ layout: AdminLayout });
 
@@ -22,7 +22,7 @@ const actions = useDocumentActions('transfers', form, () => null, {
     postLabel: t('Post Transfer'),
     cancelQuestion: '',
     cancelLabel: '',
-});
+}, transferPayload);
 </script>
 
 <template>

@@ -5,12 +5,17 @@ export type { Option, StatusBadge, UserCellData };
 
 /** Every line of an inventory document carries its main-item group (Support\InventoryLines). */
 export interface GroupedLine {
-    product_id: number;
+    /** Null on a price group's kg row (`group_row`). */
+    product_id: number | null;
     barcode: string | null;
     description: string | null;
-    /** `main-<id>` when the line sits under a main (weight) item; null for a line of its own. */
+    /** `main-<id>` under a main (weight) item, `group-<id>` under a price group; null for a line of its own. */
     group_key: string | null;
     group_label: string | null;
+    /** The price group (category × colour) of a kg row; null on an item line. */
+    category_finish_id?: number | null;
+    /** A price group's own kg row: LinesTable shows it in the group's header, not among its colours. */
+    group_row?: boolean;
 }
 
 export interface Placement {
@@ -29,12 +34,21 @@ export interface Levels {
     available: number;
 }
 
+/** A price group in the warehouse (StockLevelService::groupLevels): its kg in `weight`, its colours' pieces in `on_hand`. */
+export interface GroupLevels extends Levels {
+    /** Null without Stock Value View. */
+    value: number | null;
+    variations: number;
+}
+
 /** Support\InventoryLines::warehouseContext(): what the lines show about the chosen warehouse. */
 export interface WarehouseContext {
     locations: Option[];
     levels: Record<string, Levels>;
     placements: Record<string, Placement[]>;
     primary: Record<string, number>;
+    /** By price group id (`group_ids[]`). */
+    group_levels?: Record<string, GroupLevels>;
 }
 
 /** The top of a document page (InventoryDocumentPages::documentRecord). */
@@ -87,8 +101,31 @@ export interface DocumentTableOptions {
     canSeeCost: boolean;
 }
 
-export const emptyContext = (): WarehouseContext => ({ locations: [], levels: {}, placements: {}, primary: {} });
+export const emptyContext = (): WarehouseContext => ({ locations: [], levels: {}, placements: {}, primary: {}, group_levels: {} });
 
+/** The price group of a line: its own on a kg row, else from `group-<id>` (a colour under its group). */
+export function groupIdOf(line: GroupedLine): number | null {
+    if (line.group_row && line.category_finish_id) return Number(line.category_finish_id);
+
+    return line.group_key?.startsWith('group-') ? Number(line.group_key.slice(6)) || null : null;
+}
+
+/** The price groups of a document's lines, for `group_ids[]` (Support\InventoryLines::groupIds). */
+export function groupIds(lines: GroupedLine[]): number[] {
+    return [...new Set(lines.map(groupIdOf).filter((id): id is number => id !== null))];
+}
+
+/** The item ids of a document's lines (a kg row has none), for `product_ids[]`. */
+export function productIds(lines: GroupedLine[]): number[] {
+    return lines.map((line) => line.product_id).filter((id): id is number => !!id);
+}
+
+/** The group's kg row among the lines, with its index in them. */
+export function groupRowOf<Line extends GroupedLine>(lines: Line[], groupId: number): { line: Line; index: number } | null {
+    const index = lines.findIndex((line) => !!line.group_row && Number(line.category_finish_id) === groupId);
+
+    return index === -1 ? null : { line: lines[index], index };
+}
 /** A number as typed in a cell; empty is zero. */
 export function num(value: unknown): number {
     const parsed = Number.parseFloat(String(value ?? ''));
