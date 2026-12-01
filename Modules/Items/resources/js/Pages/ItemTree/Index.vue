@@ -46,13 +46,9 @@ const quantityOpen = ref(false);
 const quantityProductId = ref<number | null>(null);
 const moveOpen = ref(false);
 const moveNode = ref<{ kind: 'category' | 'product'; id: number; label: string } | null>(null);
-const cardTab = ref('information');
+const cardTab = ref('general');
 
-const cardContext = computed(() => ({
-    categoryId: tree.selectedCategoryId.value,
-    productId: tree.selectedProductId.value,
-    highlightedId: tree.highlightedId.value,
-}));
+const cardContext = computed(() => ({ categoryId: tree.selectedCategoryId.value }));
 
 function openCard(request: CardRequest = {}): void {
     cardRequest.value = { ...request };
@@ -130,9 +126,6 @@ async function runAction(action: NodeAction): Promise<void> {
             break;
         case 'add_item':
             openCard({ categoryId: node.category_id, underCategory: true });
-            break;
-        case 'add_piece':
-            openCard({ fixedMainId: node.product_id });
             break;
         case 'copy':
             router.post(route('products.tree.items.copy', node.product_id!), {}, visitOptions);
@@ -477,7 +470,7 @@ const statusChips = computed(() => [
             <div class="flex flex-wrap gap-2">
                 <Button v-if="can('Product Update') || can('Category Update')" :disabled="!canEditTarget" @click="editTarget"><Pencil class="size-4" />{{ t('Edit') }}</Button>
                 <Button @click="tree.showAll"><Settings class="size-4" />{{ t('All') }}</Button>
-                <Button v-if="can('Product Update')" :disabled="!tree.target.value.product" @click="openItemCard(tree.target.value.product!, 'suppliers')"><Users class="size-4" />{{ t('Supplier') }}</Button>
+                <Button v-if="can('Product Update')" :disabled="!tree.target.value.product" @click="openItemCard(tree.target.value.product!, 'general')"><Users class="size-4" />{{ t('Supplier') }}</Button>
                 <Button :disabled="!tree.target.value.product" @click="openQuantity"><Package class="size-4" />{{ t('Quantity') }}</Button>
                 <Button v-if="tree.target.value.product && can('Product Units And Prices')" :href="route('products.units-and-prices', tree.target.value.product)"><Tag class="size-4" />{{ t('Units and Prices') }}</Button>
                 <Button :href="route('products.index')"><Returns class="size-4" />{{ t('Back') }}</Button>

@@ -52,7 +52,8 @@ const tabs = computed(() =>
         .map(({ value, label }) => ({ value, label, hasError: withErrors.value.has(value) })),
 );
 
-const active = ref('general');
+/** The open tab; the item tree's card keeps it across a save. */
+const active = defineModel<string>('tab', { default: 'general' });
 const root = ref<HTMLElement>();
 
 // A tab that went away (the item became a service) leaves the first one open.
@@ -92,7 +93,7 @@ watch(errors, async () => {
         <GeneralInfoCard :form="form" :options="options" :category-required="context.productId !== null" />
         <Card>
             <Tabs v-model="active" :tabs="tabs">
-                <template #general><GeneralTab :form="form" :options="options" /></template>
+                <template #general><GeneralTab :form="form" :options="options" :context="context" /></template>
                 <template #variations>
                     <ColoursTab v-if="isWeight(form)" :form="form" :catalogue="catalogue" :loading="loading" :failed="failed" :stock="context.variantStock" />
                     <VariationsTab v-else :form="form" :attributes="options.attributes" :categories="options.categories" :can-edit-limits="options.canEditLimits" />

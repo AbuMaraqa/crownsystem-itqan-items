@@ -6,6 +6,7 @@ const GROUPS: Record<string, readonly string[]> = {
     general: [
         'weight_per_meter', 'length', 'pricing_type', 'item_type_profile_id', 'bundle_count', 'profile_thickness',
         'is_open_profile', 'area', 'item_type', 'service_kind', 'service_cost_source', 'revenue_account_id', 'cost_account_id', 'site_area',
+        'shelf', 'synonym_product_id', 'supplier_ids',
     ],
     variations: ['variations', 'attributes'],
     price: ['base_price'],

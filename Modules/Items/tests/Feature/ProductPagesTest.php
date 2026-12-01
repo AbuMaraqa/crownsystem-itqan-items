@@ -16,13 +16,10 @@ use Modules\Items\Entities\Addon;
 use Modules\Items\Entities\Attribute;
 use Modules\Items\Entities\AttributeValue;
 use Modules\Items\Entities\BranchPrice;
-use Modules\Items\Entities\Brand;
 use Modules\Items\Entities\Category;
 use Modules\Items\Entities\Finish;
-use Modules\Items\Entities\Label;
 use Modules\Items\Entities\Product;
 use Modules\Items\Entities\ProductAccessory;
-use Modules\Items\Entities\Tag;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
@@ -303,8 +300,8 @@ class ProductPagesTest extends TestCase
         $this->assertSame('W-1', $product->barcode);
         $this->assertSame('10.00', $product->base_price);
         $this->assertSame($user->id, (int) $product->created_by);
-        // الرقم والرابط يُصنعان عند الخلو.
-        $this->assertStringStartsWith('SKU-', $product->sku);
+        // الرقم والرابط يُصنعان عند الخلو: الرقم بعد رقم فئته وتسلسل، كما في النظام القديم.
+        $this->assertSame($category->fresh()->code.'001', $product->sku);
         $this->assertNotSame('', $product->slug);
         $this->assertSame([$category->id], $product->categories()->pluck((new Category)->getTable().'.id')->all());
         $this->assertSame(1, $product->tags()->count());
@@ -337,18 +334,16 @@ class ProductPagesTest extends TestCase
         $this->assertNull(Product::query()->whereTranslation('name', 'بلا حدود')->firstOrFail()->max_limit);
     }
 
-    public function test_a_repeated_name_gets_a_unique_slug(): void
+    public function test_a_repeated_item_name_is_refused(): void
     {
         $this->signIn();
 
-        foreach ([1, 2] as $ignored) {
-            $this->store($this->newItem(['name' => 'Kabbas', 'pricing_type' => 'weight', 'cost_price' => '5']))
-                ->assertSessionHasNoErrors();
-        }
+        $this->store($this->newItem(['name' => 'Kabbas', 'pricing_type' => 'weight', 'cost_price' => '5']))->assertSessionHasNoErrors();
+        // اسم صنف آخر مرفوض، كما في نافذة شجرة الاصناف (هي البطاقة نفسها).
+        $this->store($this->newItem(['name' => 'Kabbas', 'pricing_type' => 'weight']))->assertSessionHasErrors('name');
 
         $items = Product::query()->whereTranslation('name', 'Kabbas')->get();
-        $this->assertCount(2, $items);
-        $this->assertCount(2, $items->pluck('slug')->unique());
+        $this->assertCount(1, $items);
         // صنف الوزن بلا سعر ولا تكلفة في بطاقته.
         $this->assertNull($items->first()->cost_price);
     }

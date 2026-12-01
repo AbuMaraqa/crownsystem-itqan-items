@@ -10,6 +10,7 @@ use Illuminate\Validation\Validator;
 use Modules\Accounting\Entities\Account;
 use Modules\Accounting\Support\StockLimits;
 use Modules\Branch\Entities\Branch;
+use Modules\Core\Entities\User;
 use Modules\Items\Entities\Addon;
 use Modules\Items\Entities\AddonOption;
 use Modules\Items\Entities\AttributeValue;
@@ -24,6 +25,7 @@ use Modules\Items\Enums\ItemType;
 use Modules\Items\Enums\ProfileThickness;
 use Modules\Items\Enums\ServiceCostSource;
 use Modules\Items\Enums\ServiceKind;
+use Modules\Items\Support\ItemCard;
 use Modules\Items\Support\ItemCardRules;
 
 /**
@@ -70,11 +72,20 @@ class ProductRequest extends FormRequest
         $table = (new Product)->getTable();
         $data = $this->validationData();
         $isWeight = ($data['pricing_type'] ?? null) === 'weight';
+        // نوع الالمنيوم يجعل الصنف بالوزن عند الحفظ (ItemCardRules)، فحقول المقطع تُحفظ معه.
+        $profileId = $data['item_type_profile_id'] ?? null;
+        $keepsProfileFields = $isWeight || (is_numeric($profileId) && (bool) ItemTypeProfile::query()->find((int) $profileId)?->isAluminium());
+        $profileField = Rule::excludeIf(! $keepsProfileFields);
 
         return [
             ...$this->allowedOptionRules(),
             ...$this->variationRowRules($id, $table),
-            'name' => ['required', 'string', 'max:255'],
+            // اسم صنف آخر مرفوض؛ الاسم المحفوظ كما هو مقبول.
+            'name' => ['required', 'string', 'max:255', $this->closure(function ($value) use ($id): ?string {
+                $saved = $id ? Product::query()->find($id) : null;
+
+                return ItemCard::duplicateNameError($value, $saved, $saved?->main_product_id !== null);
+            })],
             // الفهرس الفريد يشمل المحذوف.
             'slug' => ['nullable', 'string', 'max:255', Rule::unique($table, 'slug')->ignore($id)],
             'sku' => ['nullable', 'string', 'max:255', Rule::unique($table, 'sku')->ignore($id)],
@@ -98,12 +109,19 @@ class ProductRequest extends FormRequest
             'weight_per_meter' => self::MEASURE,
             'length' => self::MEASURE,
             'site_area' => self::LIMIT,
+            'shelf' => ['nullable', 'string', 'max:50'],
+            'synonym_product_id' => ['nullable', 'integer', Rule::exists($table, 'id'), $this->closure(
+                fn ($value) => $id && (int) $value === $id ? __('An item cannot be a synonym of itself.') : null
+            )],
+            'supplier_ids' => ['array'],
+            'supplier_ids.*' => ['integer', 'distinct', Rule::exists((new User)->getTable(), 'id')],
             'pricing_type' => ['required', Rule::in(['simple', 'weight']), $this->closure(fn ($value) => ItemCardRules::weightPricingError($value, $id ?: null))],
             'item_type_profile_id' => ['nullable', 'integer', Rule::exists((new ItemTypeProfile)->getTable(), 'id')],
-            'bundle_count' => ['nullable', 'integer', 'min:0', 'max:4294967295'],
-            'profile_thickness' => ['nullable', Rule::enum(ProfileThickness::class)],
-            'is_open_profile' => ['nullable', Rule::in([0, 1, '0', '1', true, false])],
-            'area' => ['nullable', 'numeric', 'min:0', 'max:99999999.9999'],
+            // حقول مقطع الالمنيوم لصنف الوزن فقط: لصنف الكمية مخفية، فقيمها المحفوظة تبقى.
+            'bundle_count' => [$profileField, 'nullable', 'integer', 'min:0', 'max:4294967295'],
+            'profile_thickness' => [$profileField, 'nullable', Rule::enum(ProfileThickness::class)],
+            'is_open_profile' => [$profileField, 'nullable', Rule::in([0, 1, '0', '1', true, false])],
+            'area' => [$profileField, 'nullable', 'numeric', 'min:0', 'max:99999999.9999'],
             'item_type' => ['required', Rule::in(array_column(ItemType::cases(), 'value'))],
             'service_kind' => ['nullable', Rule::in(array_column(ServiceKind::cases(), 'value'))],
             'service_cost_source' => ['nullable', Rule::in(array_column(ServiceCostSource::cases(), 'value'))],
@@ -202,6 +220,7 @@ class ProductRequest extends FormRequest
             'area' => __('Area'), 'item_type' => __('Item Nature'), 'service_kind' => __('Service Kind'),
             'service_cost_source' => __('Default Cost Source'), 'revenue_account_id' => __('Revenue Account'),
             'cost_account_id' => __('Cost Account'), 'gallery.*' => __('Gallery'),
+            'shelf' => __('Shelf'), 'synonym_product_id' => __('Synonym Item'), 'supplier_ids' => __('Item Suppliers'), 'supplier_ids.*' => __('Item Suppliers'),
             'variations.*.category_finish_id' => __('Colour'),
             'accessories.*.accessory_product_id' => __('Item'), 'accessories.*.quantity' => __('Suggested Quantity'),
             'cutting_recipes.*.output_product_id' => __('Item'), 'cutting_recipes.*.pieces_per_unit' => __('Pieces per Unit'),

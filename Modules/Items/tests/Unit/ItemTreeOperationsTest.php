@@ -37,24 +37,16 @@ class ItemTreeOperationsTest extends TestCase
     }
 
     /**
-     * حفظ بطاقة الصنف كما يرسلها النموذج.
+     * حفظ بطاقة الصنف كما يرسلها نموذج بطاقة الصنف (`payload`).
      */
     private function saveCard(array $data, ?int $productId = null): TestResponse
     {
-        $data = ['item_type' => 'goods', 'pricing_type' => 'simple', 'base_price' => 0, ...$data];
+        $data = ['name' => '', 'sku' => '', 'barcode' => '', 'item_type' => 'goods', 'pricing_type' => 'simple', 'base_price' => 0, 'category_id' => [], 'variations' => [], ...$data];
 
         return $this->from(route('products.tree'))->{$productId ? 'put' : 'post'}(
             $productId ? route('products.tree.items.update', $productId) : route('products.tree.items.store'),
-            $data,
+            ['payload' => json_encode($data)],
         );
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function cardState(int $productId): array
-    {
-        return $this->getJson(route('products.tree.items.edit', $productId))->assertOk()->json('state');
     }
 
     /**
@@ -135,7 +127,7 @@ class ItemTreeOperationsTest extends TestCase
         $this->assertSame(['edit', 'add_category', 'add_item', 'delete', 'move', 'stock_report'], $this->actionKeys('category', $empty->id));
         $this->assertSame(['edit', 'add_category', 'add_item', 'move', 'stock_report'], $this->actionKeys('category', $full->id));
 
-        $mainActions = ['edit', 'add_piece', 'copy', 'delete', 'movement'];
+        $mainActions = ['edit', 'copy', 'delete', 'movement'];
         $this->assertSame($mainActions, $this->actionKeys('category', $twin->id));
         $this->assertSame($mainActions, $this->actionKeys('product', $main->id));
         $this->assertSame($mainActions, $this->actionKeys('product', $plainMain->id));
@@ -159,7 +151,6 @@ class ItemTreeOperationsTest extends TestCase
         $this->post(route('products.tree.items.copy', $main->id))->assertForbidden();
         $this->put(route('products.tree.items.move', $item->id), ['target_id' => $category->id])->assertForbidden();
         $this->put(route('products.tree.categories.move', $category->id), ['target_id' => 0])->assertForbidden();
-        $this->getJson(route('products.tree.items.create', ['fixed_main' => $main->id]))->assertForbidden();
         $this->getJson(route('products.tree.items.create', ['category' => $category->id]))->assertForbidden();
         $this->post(route('products.tree.categories.store'), ['name' => 'ممنوع', 'parent_id' => $category->id])->assertForbidden();
 
@@ -388,37 +379,6 @@ class ItemTreeOperationsTest extends TestCase
         $this->assertContains('sales_invoice_item_pieces', $this->piecesTablesChecked());
     }
 
-    public function test_adding_a_piece_fixes_type_and_parent_and_allows_a_repeated_name(): void
-    {
-        $other = $this->category('00009');
-        [$twin, $main, $piece] = $this->twinMain('00002');
-
-        $menu = $this->nodeMenu('category', $twin->id);
-        $this->assertContains('add_piece', array_column($menu['actions'], 'key'));
-
-        $this->getJson(route('products.tree.items.create', ['category' => $other->id, 'fixed_main' => $menu['product_id']]))
-            ->assertOk()
-            ->assertJsonPath('state.main_product_id', $main->id)
-            ->assertJsonPath('state.pricing_type', 'weight');
-
-        // النوع والاب ثابتان ولو وصل غيرهما.
-        $page = $this->saveCard([
-            'name' => $piece->name,
-            'pricing_type' => 'simple',
-            'main_product_id' => null,
-            'fixed_main_id' => $main->id,
-            'category_id' => $other->id,
-        ])->assertSessionHasNoErrors();
-
-        $created = Product::query()->where('main_product_id', $main->id)->whereKeyNot($piece->id)->firstOrFail();
-
-        $this->assertSame('00002002', $created->sku);
-        $this->assertSame('weight', $created->pricing_type);
-        $this->assertSame([(int) $twin->id], $created->categories()->pluck((new Category)->getTable().'.id')->map(fn ($id): int => (int) $id)->all());
-        $this->assertNotSame($piece->slug, $created->slug);
-        $this->assertNotNull($page);
-    }
-
     public function test_a_repeated_piece_name_gets_a_unique_slug_even_against_a_deleted_item(): void
     {
         $first = $this->product('S1', 'simple', null, null, ['slug' => 'thabt']);
@@ -435,17 +395,7 @@ class ItemTreeOperationsTest extends TestCase
         $category = $this->category('00001');
         $this->product('00001001', 'simple', null, $category, ['name' => 'مقبض']);
 
-        $this->saveCard(['name' => 'مقبض', 'category_id' => $category->id])->assertSessionHasErrors('name');
-    }
-
-    public function test_code_is_automatic_and_read_only(): void
-    {
-        $category = $this->category('00001');
-
-        $this->saveCard(['name' => 'مقبض جديد', 'sku' => 'HACK', 'category_id' => $category->id])->assertSessionHasNoErrors();
-
-        $this->assertFalse(Product::query()->where('sku', 'HACK')->exists());
-        $this->assertTrue(Product::query()->where('sku', '00001001')->exists());
+        $this->saveCard(['name' => 'مقبض', 'category_id' => [$category->id]])->assertSessionHasErrors('name');
     }
 
     public function test_adding_a_category_from_the_menu_goes_under_the_clicked_node(): void
@@ -459,63 +409,6 @@ class ItemTreeOperationsTest extends TestCase
             ->assertSessionHasNoErrors();
 
         $this->assertSame((int) $parent->id, (int) Category::query()->where('code', '00001001')->value('parent_id'));
-    }
-
-    public function test_apply_to_other_colors_changes_only_measures_and_name_of_ticked_items(): void
-    {
-        [, , $source] = $this->twinMain('00001');
-        [, $otherMain] = $this->twinMain('00002');
-        [, $thirdMain] = $this->twinMain('00003');
-
-        $ticked = $this->product('00002009', 'weight', $otherMain, null, ['barcode' => $source->barcode, 'weight_per_meter' => 1, 'length' => 1, 'base_price' => 77, 'sale_price' => 88]);
-        DB::table($ticked->getTable())->where('id', $ticked->id)->update(['stock_quantity' => 5]);
-        $unticked = $this->product('00003009', 'weight', $thirdMain, null, ['barcode' => $source->barcode, 'weight_per_meter' => 1, 'length' => 1]);
-        $otherBarcode = $this->product('00003010', 'weight', $thirdMain, null, ['barcode' => 'DIFFERENT', 'weight_per_meter' => 1]);
-
-        $card = $this->getJson(route('products.tree.items.edit', $source->id))->json();
-        $this->assertFalse($card['state']['apply_to_colors']);
-        $this->assertContains((int) $ticked->id, array_column($card['other_colors'], 'value'));
-
-        $page = $this->saveCard([
-            ...$card['state'],
-            'name' => 'اسم جديد',
-            'weight_per_meter' => 2.5,
-            'length' => 5.8,
-            'apply_to_colors' => true,
-            'apply_to_color_ids' => [(string) $ticked->id],
-        ], $source->id)->assertSessionHasNoErrors();
-
-        $ticked->refresh();
-        $this->assertSame(2.5, (float) $ticked->weight_per_meter);
-        $this->assertSame(5.8, (float) $ticked->length);
-        $this->assertSame('اسم جديد', $ticked->name);
-        $this->assertSame(77.0, (float) $ticked->base_price);
-        $this->assertSame(88.0, (float) $ticked->sale_price);
-        $this->assertSame(5.0, (float) $ticked->stock_quantity);
-        $this->assertSame(1.0, (float) $unticked->fresh()->weight_per_meter);
-        $this->assertNotSame('اسم جديد', $unticked->fresh()->name);
-        $this->assertNotContains((int) $otherBarcode->id, $this->service->sameProfileInOtherColors($source)->pluck('id')->map(fn ($id): int => (int) $id)->all());
-        $this->assertNotNull($page);
-    }
-
-    public function test_saving_without_the_option_leaves_other_colors_alone(): void
-    {
-        [, , $source] = $this->twinMain('00001');
-        [, $otherMain] = $this->twinMain('00002');
-        $twin = $this->product('00002009', 'weight', $otherMain, null, ['barcode' => $source->barcode, 'weight_per_meter' => 1]);
-
-        $this->saveCard([...$this->cardState($source->id), 'weight_per_meter' => 2.5], $source->id)->assertSessionHasNoErrors();
-
-        $this->assertSame(1.0, (float) $twin->fresh()->weight_per_meter);
-    }
-
-    public function test_an_id_that_is_not_the_same_profile_is_ignored(): void
-    {
-        [, , $source] = $this->twinMain('00001');
-        $stranger = $this->product('Z1', 'simple', null, null, ['weight_per_meter' => 1]);
-
-        $this->assertSame(0, $this->service->applyToOtherColors($source, [$stranger->id]));
-        $this->assertSame(1.0, (float) $stranger->fresh()->weight_per_meter);
     }
 
     private function documentedItem(string $barcode): Product
@@ -544,40 +437,10 @@ class ItemTreeOperationsTest extends TestCase
         return $matches[1];
     }
 
-    public function test_saving_a_weight_main_from_the_card_keeps_its_saved_prices(): void
-    {
-        [, $main] = $this->twinMain('00002');
-        $main->forceFill(['base_price' => 15, 'sale_price' => 17, 'wholesale_price' => 14, 'cost_price' => 9])->save();
-
-        // البطاقة لا تكتب الا السعر الاساسي (ومخفي لصنف الوزن)، والتكلفة من المشتريات: ما وصل غيره لا يُحفظ.
-        $this->saveCard([...$this->cardState($main->id), 'base_price' => 99, 'sale_price' => 99, 'wholesale_price' => 99, 'cost_price' => 10], $main->id)
-            ->assertSessionHasNoErrors();
-
-        $main->refresh();
-        $this->assertEquals(15, $main->base_price);
-        $this->assertEquals(17, $main->sale_price);
-        $this->assertEquals(14, $main->wholesale_price);
-        $this->assertEquals(9, $main->cost_price);
-    }
-
-    public function test_a_new_piece_is_saved_from_the_card_without_any_price(): void
-    {
-        [$twin, $main, $piece] = $this->twinMain('00002');
-
-        // المقطع بلا سعر ولا تكلفة: الحقلان مخفيان فلا يُحفظان ولو وصلا.
-        $this->saveCard(['name' => 'مقطع جديد', 'fixed_main_id' => $main->id, 'base_price' => 5, 'sale_price' => 6, 'cost_price' => 7])
-            ->assertSessionHasNoErrors();
-
-        $created = Product::query()->where('main_product_id', $main->id)->whereKeyNot($piece->id)->firstOrFail();
-        $this->assertEquals(0, $created->base_price);
-        $this->assertNull($created->sale_price);
-        $this->assertNull($created->cost_price);
-    }
-
     public function test_a_simple_item_card_still_requires_a_base_price(): void
     {
         $category = $this->category('00001');
 
-        $this->saveCard(['name' => 'مقبض جديد', 'base_price' => null, 'category_id' => $category->id])->assertSessionHasErrors('base_price');
+        $this->saveCard(['name' => 'مقبض جديد', 'base_price' => null, 'category_id' => [$category->id]])->assertSessionHasErrors('base_price');
     }
 }

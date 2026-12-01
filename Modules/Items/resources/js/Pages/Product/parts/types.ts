@@ -80,6 +80,11 @@ export interface ProductForm extends ProductRowFields {
     revenue_account_id: number | string | null;
     cost_account_id: number | string | null;
     site_area: Num;
+    /** Where the item sits in the warehouse. */
+    shelf: string | null;
+    /** An item that can be sold in its place. */
+    synonym_product_id: number | string | null;
+    supplier_ids: (number | string)[];
     brand_id: number | string | null;
     unit_id: number | string | null;
     tags: string[];
@@ -128,6 +133,7 @@ export interface ProductFormOptions {
     costAccounts: Option[];
     attributes: AttributeChoice[];
     addons: AddonChoice[];
+    suppliers: Option[];
     canEditLimits: boolean;
 }
 
@@ -175,6 +181,26 @@ export interface StockSummary {
     value: string | null;
     cost: { average: string; per_kg: string | null; value: string } | null;
     warehouses: { name: string | null; location: string | null; quantity: string; weight: string | null }[];
+}
+
+/** A saved row has no file fields or removal lists. */
+export type SavedRow<T> = Omit<T, 'image' | 'gallery' | 'removed_image' | 'removed_gallery'>;
+
+/** What the Edit page receives (Support\ProductFormData::edit); the item tree's card loads the same as JSON. */
+export interface ProductEditData {
+    options: ProductFormOptions;
+    product: Omit<SavedRow<ProductForm>, 'variations' | 'attributes'> & {
+        id: number;
+        variations: SavedRow<VariationRow>[];
+        /** An empty PHP array arrives as a list. */
+        attributes: Record<string, number[]> | never[];
+    };
+    labels: Record<string, string> | never[];
+    madeFrom: MadeFromRow[];
+    stock: StockSummary | null;
+    stockLinks: { label: string; href: string }[];
+    /** An empty PHP array arrives as a list. */
+    variantStock: Record<string, VariantStock> | never[];
 }
 
 /** What the Edit page knows beyond the form: saved labels of server-searched pickers, lists shown only. */

@@ -10,8 +10,8 @@ use Modules\Items\Enums\ServiceCostSource;
 use Modules\Items\Enums\ServiceKind;
 
 /**
- * قواعد بطاقة الصنف في مكان واحد: تستخدمها بطاقة شجرة الاصناف (ItemTreeCardRequest و ItemCardService)
- * وصفحة الصنف (ProductRequest و ProductService)، فلا تختلف القاعدة بين الشاشتين.
+ * قواعد بطاقة الصنف في مكان واحد: تستخدمها بطاقة الصنف (ProductRequest و ProductService)، وهي
+ * نفسها نافذة الصنف في شجرة الاصناف.
  *
  * - طبيعة الصنف (سلعة او خدمة) وما يتبعها من حقول.
  * - حقول نوع الصنف ومقطع الالمنيوم.

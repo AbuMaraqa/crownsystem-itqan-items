@@ -1,4 +1,4 @@
-import type { ProductForm, ProductRowFields, VariationRow } from './types';
+import type { ProductContext, ProductEditData, ProductForm, ProductRowFields, VariationRow } from './types';
 
 /** An empty set of the fields an item and a variation share. */
 export function emptyRow(): ProductRowFields {
@@ -41,6 +41,9 @@ export function emptyProduct(): ProductForm {
         revenue_account_id: null,
         cost_account_id: null,
         site_area: '',
+        shelf: '',
+        synonym_product_id: null,
+        supplier_ids: [],
         brand_id: null,
         unit_id: null,
         tags: [],
@@ -58,6 +61,35 @@ export function emptyProduct(): ProductForm {
 /** The saved row as a form row: the server sends no file fields or removal lists. */
 export function withUploadState<T extends object>(row: T): T & Pick<ProductRowFields, 'image' | 'gallery' | 'removed_image' | 'removed_gallery'> {
     return { ...row, image: null, gallery: [], removed_image: [], removed_gallery: [] };
+}
+
+/** A saved item as form values (the Edit page and the item tree's card). */
+export function savedProduct(product: ProductEditData['product']): ProductForm {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { id: _id, variations, attributes, ...values } = product;
+
+    return {
+        ...withUploadState(values),
+        variations: variations.map((row) => withUploadState(row)),
+        attributes: Array.isArray(attributes) ? {} : attributes,
+    } as ProductForm;
+}
+
+/** What the fields know beyond the form: of a saved item, or of a new one (no data). */
+export function productContext(data: ProductEditData | null): ProductContext {
+    if (!data) {
+        return { productId: null, lookupRoute: 'products.lookup', labels: {}, madeFrom: [], stock: null, stockLinks: [], variantStock: {} };
+    }
+
+    return {
+        productId: data.product.id,
+        lookupRoute: 'products.edit-lookup',
+        labels: Array.isArray(data.labels) ? {} : data.labels,
+        madeFrom: data.madeFrom,
+        stock: data.stock,
+        stockLinks: data.stockLinks,
+        variantStock: Array.isArray(data.variantStock) ? {} : data.variantStock,
+    };
 }
 
 export const isWeight = (form: Pick<ProductForm, 'pricing_type'>): boolean => form.pricing_type === 'weight';

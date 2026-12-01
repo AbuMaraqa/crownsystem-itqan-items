@@ -259,45 +259,6 @@ class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepos
         return array_reverse($ids);
     }
 
-    public function suggestedMainId(?int $highlightedId, ?int $selectedProductId, ?int $selectedCategoryId): ?int
-    {
-        if ($highlightedId) {
-            $product = Product::query()->select(['id', 'main_product_id'])->find($highlightedId);
-            $this->flagMainProducts([$product]);
-
-            if ($product?->main_product_id) {
-                return (int) $product->main_product_id;
-            }
-
-            if ($product && $product->sub_products_count > 0) {
-                return (int) $product->id;
-            }
-        }
-
-        if ($selectedProductId) {
-            return $selectedProductId;
-        }
-
-        $twinId = $this->tree->twinIdOf($selectedCategoryId);
-
-        return $twinId && Product::query()->whereKey($twinId)->where('pricing_type', 'weight')->exists() ? $twinId : null;
-    }
-
-    public function cardParentCategory(?Product $product, ?int $selectedCategoryId): ?Category
-    {
-        if (! $product) {
-            return $selectedCategoryId ? Category::query()->with('translations')->find($selectedCategoryId) : null;
-        }
-
-        $category = $product->categories()->with('translations')->first();
-
-        if ($category && filled($category->code) && $category->code === $product->sku) {
-            $category = $category->parent_id ? Category::query()->with('translations')->find($category->parent_id) : null;
-        }
-
-        return $category;
-    }
-
     /* ---------- داخلي ---------- */
 
     private function categoryQuery(): Builder

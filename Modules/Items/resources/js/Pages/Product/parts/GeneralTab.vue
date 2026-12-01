@@ -8,14 +8,25 @@ import { computed } from 'vue';
 
 import Field from '@/Components/form/Field.vue';
 import MultiSelect from '@/Components/form/MultiSelect.vue';
+import RemoteSelect from '@/Components/form/RemoteSelect.vue';
 import SelectInput from '@/Components/form/SelectInput.vue';
 import TextInput from '@/Components/form/TextInput.vue';
 import { t } from '@/lib/i18n';
+import { route } from '@/lib/route';
 
 import { isService, isWeight } from './productForm';
-import type { ProductForm, ProductFormOptions } from './types';
+import type { LookupOption, ProductContext, ProductForm, ProductFormOptions } from './types';
 
-const props = defineProps<{ form: InertiaForm<ProductForm>; options: ProductFormOptions }>();
+const props = defineProps<{ form: InertiaForm<ProductForm>; options: ProductFormOptions; context: ProductContext }>();
+
+/** The synonym is any other item, searched on the server. */
+const synonymUrl = computed(() => route(props.context.lookupRoute, { type: 'any', ...(props.context.productId ? { exclude: props.context.productId } : {}) }));
+const synonymInitial = computed<LookupOption[]>(() => {
+    const id = props.form.synonym_product_id;
+    const label = id ? props.context.labels[String(id)] : undefined;
+
+    return id && label ? [{ value: id, label }] : [];
+});
 
 const pricingTypes = computed(() => [
     { value: 'simple', label: t('Simple') },
@@ -63,6 +74,10 @@ function chooseProfile(value: unknown): void {
         <SelectInput v-model="form.item_type" :label="t('Item Nature')" :options="options.itemTypes" :error="form.errors.item_type" />
 
         <TextInput v-model="form.site_area" :label="t('Section Area')" type="number" step="any" :error="form.errors.site_area" />
+
+        <TextInput v-model="form.shelf" :label="t('Shelf')" :maxlength="50" :error="form.errors.shelf" />
+        <RemoteSelect v-model="form.synonym_product_id" :url="synonymUrl" :initial="synonymInitial" :label="t('Synonym Item')" :error="form.errors.synonym_product_id" />
+        <MultiSelect v-model="form.supplier_ids" :label="t('Item Suppliers')" :options="options.suppliers" :error="form.errors.supplier_ids" />
 
         <div v-if="isService(form)" class="grid gap-4 md:col-span-3 md:grid-cols-4">
             <SelectInput v-model="form.service_kind" :label="t('Service Kind')" :options="options.serviceKinds" :error="form.errors.service_kind" />

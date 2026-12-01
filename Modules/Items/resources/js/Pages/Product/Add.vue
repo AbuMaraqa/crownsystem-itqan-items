@@ -7,8 +7,8 @@ import AdminLayout from '@/Layouts/AdminLayout.vue';
 import { t } from '@/lib/i18n';
 import { route } from '@/lib/route';
 
-import { emptyProduct, toRequestBody } from './parts/productForm';
-import type { ProductContext, ProductForm, ProductFormOptions } from './parts/types';
+import { emptyProduct, productContext, toRequestBody } from './parts/productForm';
+import type { ProductForm, ProductFormOptions } from './parts/types';
 import ProductFields from './ProductFields.vue';
 
 defineOptions({ layout: AdminLayout });
@@ -17,7 +17,7 @@ defineProps<{ options: ProductFormOptions }>();
 
 const form = useForm<ProductForm>(emptyProduct());
 
-const context: ProductContext = { productId: null, lookupRoute: 'products.lookup', labels: {}, madeFrom: [], stock: null, stockLinks: [], variantStock: {} };
+const context = productContext(null);
 
 function submit(): void {
     if (form.processing) return;

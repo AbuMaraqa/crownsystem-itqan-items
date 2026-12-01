@@ -7,6 +7,7 @@ use Illuminate\Support\Collection;
 use Modules\Accounting\Enums\AccountType;
 use Modules\Accounting\Support\StockLimits;
 use Modules\Branch\Entities\Branch;
+use Modules\Core\Entities\User;
 use Modules\Core\Repositories\BaseEloquentRepository;
 use Modules\Items\Entities\Addon;
 use Modules\Items\Entities\AddonOption;
@@ -137,6 +138,9 @@ class ProductRepository extends BaseEloquentRepository implements ProductReposit
                         'price' => $option->price,
                     ])->values()->all(),
                 ])->values()->all(),
+            // موردو الصنف: كل من له دور «مورد».
+            'suppliers' => User::query()->supplierRole()->orderBy('name')->get(['id', 'name'])
+                ->map(fn (User $user) => ['value' => (int) $user->id, 'label' => (string) $user->name])->values()->all(),
             // حدود المخزون لا يعدّلها الا صاحب صلاحية «تعديل الحدود».
             'canEditLimits' => StockLimits::canEdit(),
         ];

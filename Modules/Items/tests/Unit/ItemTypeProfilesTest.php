@@ -251,10 +251,13 @@ class ItemTypeProfilesTest extends TestCase
         $product = $this->product();
         app(\Modules\Items\Services\ProductBarcodeService::class)->save($this->product(), ['barcode' => 'SHARED-9']);
 
-        $state = $this->getJson(route('products.tree.items.edit', $product->id))->assertOk()->json('state');
+        // نافذة الشجرة هي بطاقة الصنف: تُحمَّل `product` وتُرسل `payload`، والتصنيف مطلوب عند التعديل.
+        $state = $this->getJson(route('products.tree.items.edit', $product->id))->assertOk()->json('product');
+        unset($state['id'], $state['images'], $state['gallery_images'], $state['attributes']);
+        $category = \Modules\Items\Entities\Category::create(['slug' => 'cat-'.uniqid(), 'status' => 1]);
 
         $this->from(route('products.tree'))
-            ->put(route('products.tree.items.update', $product->id), [...$state, 'barcode' => 'SHARED-9'])
+            ->put(route('products.tree.items.update', $product->id), ['payload' => json_encode([...$state, 'category_id' => [$category->id], 'barcode' => 'SHARED-9'])])
             ->assertSessionHasNoErrors();
 
         $this->assertSame('SHARED-9', $product->refresh()->barcode);

@@ -10,6 +10,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Modules\Accounting\Support\StockLimits;
 use Modules\Branch\Entities\Branch;
+use Modules\Core\Support\LiveUpdate;
 use Modules\Items\Entities\AttributeValue;
 use Modules\Items\Entities\BranchPrice;
 use Modules\Items\Entities\Category;
@@ -21,10 +22,10 @@ use Modules\Items\Entities\Tag;
 use Modules\Items\Enums\ItemType;
 use Modules\Items\Enums\ProductActive;
 use Modules\Items\Events\ProductUpdated;
-use Modules\Core\Support\LiveUpdate;
 use Modules\Items\Repositories\Contracts\ProductRepositoryInterface;
 use Modules\Items\Support\ColourlessGroup;
 use Modules\Items\Support\ItemCardRules;
+use Modules\Items\Support\ItemCode;
 
 /**
  * كتابة بطاقة الصنف من صفحات Vue (اضافة وتعديل وقائمة الاصناف واسعار الفروع). كل حفظ في معاملة
@@ -44,7 +45,7 @@ class ProductService
     private const COLUMNS = [
         'slug', 'sku', 'barcode', 'base_price',
         'weight_per_meter', 'length', 'pricing_type', 'brand_id', 'unit_id', 'site_area',
-        'max_limit', 'min_limit_1', 'min_limit_2',
+        'max_limit', 'min_limit_1', 'min_limit_2', 'shelf', 'synonym_product_id',
     ];
 
     private const TRANSLATED = ['name', 'short_description', 'description'];
@@ -260,12 +261,30 @@ class ProductService
             $columns['slug'] = Product::uniqueSlug($data['name'] ?? null, $product?->id);
         }
 
-        // رقم الصنف الفارغ: يُولَّد عند الاضافة، ويبقى الرقم الحالي عند التعديل.
+        // رقم الصنف الفارغ: عند الاضافة رقم فئته الاولى وبعده تسلسل (كما في النظام القديم)، والا
+        // يُولَّد تلقائياً؛ ويبقى الرقم الحالي عند التعديل.
         if (blank($columns['sku'] ?? null)) {
             unset($columns['sku']);
+
+            if (! $product && ($number = $this->numberInCategory($data))) {
+                $columns['sku'] = $number;
+            }
         }
 
         return [...$columns, ...ItemCardRules::itemTypeAttributes($data), ...ItemCardRules::itemModelAttributes($data)];
+    }
+
+    /**
+     * رقم صنف جديد في فئته الاولى (ItemCode::nextChild)، او null حين لا رقم للفئة.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function numberInCategory(array $data): ?string
+    {
+        $categoryId = Arr::first((array) ($data['category_id'] ?? []));
+        $code = $categoryId ? Category::query()->whereKey((int) $categoryId)->value('code') : null;
+
+        return filled($code) ? ItemCode::nextChild((string) $code) : null;
     }
 
     /**
@@ -293,7 +312,7 @@ class ProductService
             $product->labels()->sync($this->namedIds(Label::class, (array) $data['labels'], $locale));
         }
 
-        foreach (['category_id' => 'categories', 'manufacturers' => 'manufacturers', 'branches' => 'branches'] as $key => $relation) {
+        foreach (['category_id' => 'categories', 'manufacturers' => 'manufacturers', 'branches' => 'branches', 'supplier_ids' => 'suppliers'] as $key => $relation) {
             if (array_key_exists($key, $data)) {
                 $product->{$relation}()->sync(array_map('intval', (array) $data[$key]));
             }

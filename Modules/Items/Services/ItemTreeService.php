@@ -167,7 +167,6 @@ class ItemTreeService
             ],
             'main' => [
                 ['edit', __('Edit'), null],
-                ['add_piece', __('Add Piece'), null],
                 ['copy', __('Copy with Pieces'), __('Copy this main item with all its pieces?')],
                 $delete,
                 ['movement', __('Item Movement'), null],
@@ -204,7 +203,7 @@ class ItemTreeService
 
         return match ($action) {
             'add_category' => 'Category Create',
-            'add_item', 'add_piece', 'copy' => 'Product Create',
+            'add_item', 'copy' => 'Product Create',
             'edit', 'move' => $isCategory ? 'Category Update' : 'Product Update',
             'delete' => $isCategory ? 'Category Delete' : 'Product Delete',
             'movement' => 'Stock Item Card View',
@@ -395,67 +394,6 @@ class ItemTreeService
         }
 
         $category->delete();
-    }
-
-    /**
-     * نفس المقطع تحت اصناف رئيسية اخرى: ما يشاركه باركوداً، رئيسياً كان او اضافياً.
-     *
-     * @return Collection<int, Product>
-     */
-    public function sameProfileInOtherColors(Product $piece): Collection
-    {
-        if (! $this->isPiece($piece)) {
-            return collect();
-        }
-
-        $codes = ProductBarcode::query()
-            ->where('product_id', $piece->id)
-            ->where('is_prefix', false)
-            ->pluck('barcode')
-            ->push($piece->barcode)
-            ->filter(fn ($code): bool => filled($code))
-            ->unique()
-            ->values()
-            ->all();
-
-        if ($codes === []) {
-            return collect();
-        }
-
-        return Product::query()
-            ->with(['translations', 'mainProduct.translations'])
-            ->whereNotNull('main_product_id')
-            ->where('main_product_id', '!=', $piece->main_product_id)
-            ->whereKeyNot($piece->id)
-            ->where(fn ($query) => $query
-                ->whereIn('barcode', $codes)
-                ->orWhereHas('productBarcodes', fn ($query) => $query->whereIn('barcode', $codes)->where('is_prefix', false)))
-            ->orderBy('sku')
-            ->get();
-    }
-
-    /**
-     * ينقل وزن المتر والطول والاسم من المقطع الى ما اختاره المستخدم من الوانه. لا يمس
-     * سعراً ولا رصيداً، وما ليس من نفس المقطع يُتجاهل.
-     *
-     * @param  array<int, mixed>  $ids
-     */
-    public function applyToOtherColors(Product $piece, array $ids): int
-    {
-        $ids = array_map('intval', $ids);
-        $targets = $this->sameProfileInOtherColors($piece)->filter(fn (Product $target): bool => in_array((int) $target->id, $ids, true));
-        $locale = app()->getLocale();
-
-        return DB::transaction(function () use ($piece, $targets, $locale): int {
-            foreach ($targets as $target) {
-                $target->weight_per_meter = $piece->weight_per_meter;
-                $target->length = $piece->length;
-                $target->translateOrNew($locale)->name = $piece->translate($locale)?->name ?? $piece->name;
-                $target->save();
-            }
-
-            return $targets->count();
-        });
     }
 
     /**

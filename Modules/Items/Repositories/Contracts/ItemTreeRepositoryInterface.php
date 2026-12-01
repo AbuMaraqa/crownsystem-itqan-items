@@ -4,7 +4,6 @@ namespace Modules\Items\Repositories\Contracts;
 
 use Modules\Core\Repositories\Contracts\RepositoryInterface;
 use Modules\Items\Entities\Category;
-use Modules\Items\Entities\Product;
 use Modules\Items\Support\Search\SearchFilters;
 
 /**
@@ -74,16 +73,4 @@ interface ItemTreeRepositoryInterface extends RepositoryInterface
      * @return list<int>
      */
     public function categoryPath(int $categoryId): array;
-
-    /**
-     * The main item a new item is suggested under: the highlighted row when it is a main item
-     * or a piece, else the main item shown, else the shown category's twin when it is by weight.
-     */
-    public function suggestedMainId(?int $highlightedId, ?int $selectedProductId, ?int $selectedCategoryId): ?int;
-
-    /**
-     * The tree parent of a card's item when it has no main item: its category (or the parent of
-     * the category it is the twin of), or the chosen category for a new item.
-     */
-    public function cardParentCategory(?Product $product, ?int $selectedCategoryId): ?Category;
 }

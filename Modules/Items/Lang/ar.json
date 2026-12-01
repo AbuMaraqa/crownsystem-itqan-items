@@ -333,6 +333,7 @@
     "Per one unit of the item.": "لكل وحدة واحدة من الصنف.",
     "Items suggested with this item when selling it. They are suggestions only; the salesperson chooses whether to add them.": "أصناف تُقترح مع هذا الصنف عند بيعه. هي اقتراحات فقط، ويختار البائع إضافتها أو تجاهلها.",
     "An item cannot be an accessory of itself.": "لا يمكن أن يكون الصنف ملحقًا لنفسه.",
+    "An item cannot be a synonym of itself.": "لا يمكن أن يكون الصنف مرادفًا لنفسه.",
     "Checkbox": "مربع اختيار",
     "Pickup": "استلام من المتجر",
     "In Store": "داخل المتجر",

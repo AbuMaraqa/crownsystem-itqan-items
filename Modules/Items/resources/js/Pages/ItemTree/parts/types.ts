@@ -1,4 +1,3 @@
-import type { Option } from '@/Components/form/SelectInput.vue';
 
 /** A category in the tree: its number and name. Its children load when it opens. */
 export interface TreeCategory {
@@ -94,38 +93,6 @@ export interface QuantityRow {
     is_sub: boolean;
 }
 
-export interface ProfileOption extends Option {
-    aluminium: boolean;
-}
-
-/** `products.tree.items.create|edit`: the item card. */
-export interface ItemCardPayload {
-    id: number | null;
-    state: Record<string, unknown>;
-    image: { id: number; url: string } | null;
-    /** The weighted average cost from the purchases; shown, never typed. Absent on a new item. */
-    average_cost?: number;
-    other_colors: Option[];
-    parent: { code: string | null; name: string } | null;
-    main_sku: string | null;
-    labels: { main_product_id: Option[]; synonym_product_id: Option[] };
-    can_edit_limits: boolean;
-    options: {
-        item_types: Option[];
-        pricing_types: Option[];
-        service_kinds: Option[];
-        cost_sources: Option[];
-        revenue_accounts: Option[];
-        cost_accounts: Option[];
-        units: Option[];
-        profiles: ProfileOption[];
-        thicknesses: Option[];
-        profile_shapes: Option[];
-        suppliers: Option[];
-        colors: string[];
-    };
-}
-
 /** What the last save flashed (`tree_saved`), so the page shows it. */
 export interface SavedNode {
     kind: 'product' | 'category';
@@ -138,9 +105,8 @@ export interface SavedNode {
 /** The card a menu command or a button opens, with its tree context. */
 export interface CardRequest {
     productId?: number | null;
-    fixedMainId?: number | null;
     categoryId?: number | null;
-    /** A new item under `categoryId` only: the chosen main item and row do not apply. */
+    /** A new item from a category's menu: into that category, not the tree's selected one. */
     underCategory?: boolean;
     tab?: string;
 }

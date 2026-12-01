@@ -49,7 +49,7 @@ class ItemTreePagesTest extends TestCase
 
         $this->main = $this->product('المنيوم الوبين ابيض', '00001', 'White', 'weight');
         $this->sub = $this->product('ثابت مجرين W45', '00001001', '809712', 'weight', ['main_product_id' => $this->main->id, 'length' => 6, 'weight_per_meter' => 0.444]);
-        $this->door = $this->product('باب 2000 دفتين', 'D-2000', 'D2000', 'simple');
+        $this->door = $this->product('باب 2000 دفتين', 'D-2000', 'D2000', 'simple', [], $this->category);
     }
 
     private function signIn(array $permissions): User
@@ -102,22 +102,25 @@ class ItemTreePagesTest extends TestCase
 
     private function saveItem(array $data, ?int $productId = null): \Illuminate\Testing\TestResponse
     {
-        $data = ['item_type' => 'goods', 'pricing_type' => 'simple', 'base_price' => 0, ...$data];
+        $data = ['name' => '', 'sku' => '', 'barcode' => '', 'item_type' => 'goods', 'pricing_type' => 'simple', 'base_price' => 0, 'category_id' => [], 'variations' => [], ...$data];
 
         return $this->from(route('products.tree'))->{$productId ? 'put' : 'post'}(
             $productId ? route('products.tree.items.update', $productId) : route('products.tree.items.store'),
-            $data,
+            ['payload' => json_encode($data)],
         );
     }
 
     /**
-     * البطاقة كما تُفتح (state) مع ما يرسله النموذج فوقها.
+     * البطاقة كما تُفتح (بطاقة الصنف نفسها: `product`) كما يعيدها النموذج بلا تغيير.
      *
      * @return array<string, mixed>
      */
     private function editState(int $productId): array
     {
-        return $this->getJson(route('products.tree.items.edit', $productId))->assertOk()->json('state');
+        $state = $this->getJson(route('products.tree.items.edit', $productId))->assertOk()->json('product');
+        unset($state['id'], $state['images'], $state['gallery_images'], $state['attributes']);
+
+        return [...$state, 'removed_image' => [], 'removed_gallery' => []];
     }
 
     public function test_the_page_renders_the_roots_and_needs_the_permission(): void
@@ -199,18 +202,6 @@ class ItemTreePagesTest extends TestCase
         $this->assertSame(['p'.$twin->id, 'c'.$accessories->id, 'p'.$profile->id], array_column($rows, 'key'));
         $this->assertSame('SAPIR', $rows[0]['barcode']);
 
-        // بطاقة صنف جديد في الفئة: تحت توأمها.
-        $this->getJson(route('products.tree.items.create', ['category' => $sapir->id]))
-            ->assertOk()
-            ->assertJsonPath('state.main_product_id', $twin->id)
-            ->assertJsonPath('state.pricing_type', 'weight');
-
-        $this->saveItem(['name' => 'جنب 3 مجاري', 'weight_per_meter' => 0.9, 'main_product_id' => $twin->id, 'pricing_type' => 'weight', 'category_id' => $sapir->id])
-            ->assertSessionHasNoErrors()
-            ->assertRedirect(route('products.tree'));
-
-        $this->assertSame('00301003', Product::query()->where('main_product_id', $twin->id)->latest('id')->value('sku'));
-
         // الدخول الى فئة من الجدول يفتحها في الشجرة مع آبائها.
         $this->getJson(route('products.tree.path', $accessories->id))->assertExactJson([$sapir->id, $accessories->id]);
     }
@@ -244,39 +235,11 @@ class ItemTreePagesTest extends TestCase
         $this->assertFalse($summary['has_more']);
     }
 
-    public function test_a_new_sub_item_is_numbered_after_its_main_item(): void
-    {
-        // الصف المحدد صنف رئيسي: البطاقة الجديدة تحته وبالوزن.
-        $this->getJson(route('products.tree.items.create', ['category' => $this->category->id, 'highlighted' => $this->main->id]))
-            ->assertJsonPath('state.main_product_id', $this->main->id)
-            ->assertJsonPath('state.pricing_type', 'weight');
-
-        $this->saveItem([
-            'name' => 'يو 3سم مع فرشاية K5950',
-            'barcode' => '181004',
-            'length' => 6,
-            'weight_per_meter' => 0.5,
-            'main_product_id' => $this->main->id,
-            'pricing_type' => 'weight',
-            'category_id' => $this->category->id,
-        ])->assertSessionHasNoErrors()->assertSessionHas('tree_saved');
-
-        $created = Product::query()->where('barcode', '181004')->firstOrFail();
-
-        $this->assertSame('00001002', $created->sku);
-        $this->assertSame($this->main->id, $created->main_product_id);
-        $this->assertSame('weight', $created->pricing_type);
-        $this->assertSame('يو 3سم مع فرشاية K5950', $created->name);
-        $this->assertTrue($created->categories()->whereKey($this->category->id)->exists());
-    }
-
     public function test_a_new_item_in_a_category_is_numbered_after_the_category(): void
     {
-        $this->getJson(route('products.tree.items.create', ['category' => $this->category->id]))
-            ->assertJsonPath('state.main_product_id', null)
-            ->assertJsonPath('state.pricing_type', 'simple');
-
-        $this->saveItem(['name' => 'مقبض باب', 'barcode' => 'H-1', 'category_id' => $this->category->id])->assertSessionHasNoErrors();
+        $this->saveItem(['name' => 'مقبض باب', 'barcode' => 'H-1', 'category_id' => [$this->category->id]])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('products.tree'));
 
         $created = Product::query()->where('barcode', 'H-1')->firstOrFail();
 
@@ -323,34 +286,32 @@ class ItemTreePagesTest extends TestCase
         $supplier = User::factory()->create();
         $supplier->assignRole(Role::findOrCreate('Supplier', 'web'));
 
-        $card = $this->getJson(route('products.tree.items.edit', $this->sub->id))
+        $item = $this->product('مقبض W45', '00009001', 'H45', 'simple', [], $this->category);
+
+        $card = $this->getJson(route('products.tree.items.edit', $item->id))
             ->assertOk()
-            ->assertJsonPath('state.sku', '00001001')
-            ->assertJsonPath('state.main_product_id', $this->main->id)
-            ->assertJsonPath('main_sku', '00001')
+            ->assertJsonPath('product.sku', '00009001')
             ->json();
 
         $this->assertContains($supplier->id, array_column($card['options']['suppliers'], 'value'));
 
         $this->saveItem([
-            ...$card['state'],
-            'name' => 'ثابت مجرين W45 معدّل',
+            ...$this->editState($item->id),
+            'name' => 'مقبض W45 معدّل',
             'weight_per_meter' => 0.5,
             'shelf' => 'A3',
             'synonym_product_id' => $this->door->id,
             'supplier_ids' => [$supplier->id],
-            'sku' => 'HACK',
-        ], $this->sub->id)->assertSessionHasNoErrors();
+        ], $item->id)->assertSessionHasNoErrors()->assertSessionHas('tree_saved');
 
-        $this->sub->refresh();
+        $item->refresh();
 
-        $this->assertSame('ثابت مجرين W45 معدّل', $this->sub->name);
-        $this->assertSame(0.5, (float) $this->sub->weight_per_meter);
-        $this->assertSame('A3', $this->sub->shelf);
-        $this->assertSame($this->door->id, $this->sub->synonym_product_id);
-        $this->assertSame([$supplier->id], $this->sub->suppliers()->pluck('users.id')->map(fn ($id): int => (int) $id)->all());
-        // رقم الصنف لا يتغير بعد انشائه.
-        $this->assertSame('00001001', $this->sub->sku);
+        $this->assertSame('مقبض W45 معدّل', $item->name);
+        $this->assertSame(0.5, (float) $item->weight_per_meter);
+        $this->assertSame('A3', $item->shelf);
+        $this->assertSame($this->door->id, (int) $item->synonym_product_id);
+        $this->assertSame([$supplier->id], $item->suppliers()->pluck('users.id')->map(fn ($id): int => (int) $id)->all());
+        $this->assertSame('00009001', $item->sku);
     }
 
     public function test_an_item_cannot_be_its_own_synonym(): void
@@ -373,12 +334,6 @@ class ItemTreePagesTest extends TestCase
         $this->assertEquals([3, 120.5], array_column($rows, 'weight'));
         $this->assertSame([true, false], array_column($rows, 'is_total'));
         $this->assertSame([true, false], array_column($rows, 'is_low'));
-    }
-
-    public function test_a_quantity_item_cannot_belong_to_a_main_item(): void
-    {
-        $this->saveItem(['name' => 'مقبض', 'pricing_type' => 'simple', 'main_product_id' => $this->main->id])
-            ->assertSessionHasErrors('main_product_id');
     }
 
     public function test_the_card_needs_the_permission_of_its_mode(): void
@@ -421,7 +376,7 @@ class ItemTreePagesTest extends TestCase
     public function test_the_card_saves_the_profile_and_aluminium_fields(): void
     {
         $profile = $this->profile(true);
-        $item = $this->product('بروفيل', 'P-1', null, 'weight');
+        $item = $this->product('بروفيل', 'P-1', null, 'weight', [], $this->category);
 
         $state = $this->editState($item->id);
         $this->assertNull($state['item_type_profile_id']);
@@ -449,10 +404,10 @@ class ItemTreePagesTest extends TestCase
         $card = $this->getJson(route('products.tree.items.edit', $this->door->id))->json();
 
         // الواجهة تعرف نوع الالمنيوم فتغيّر النوع، والنموذج يفرضه عند الحفظ ايضاً.
-        $option = collect($card['options']['profiles'])->firstWhere('value', $profile->id);
+        $option = collect($card['options']['itemTypeProfiles'])->firstWhere('value', $profile->id);
         $this->assertTrue($option['aluminium']);
 
-        $this->saveItem([...$card['state'], 'item_type_profile_id' => $profile->id], $this->door->id)->assertSessionHasNoErrors();
+        $this->saveItem([...$this->editState($this->door->id), 'item_type_profile_id' => $profile->id], $this->door->id)->assertSessionHasNoErrors();
 
         $this->assertSame('weight', $this->door->refresh()->pricing_type);
     }
@@ -465,7 +420,7 @@ class ItemTreePagesTest extends TestCase
         $this->saveItem([...$this->editState($this->door->id), 'bundle_count' => 99], $this->door->id)->assertSessionHasNoErrors();
         $this->assertSame(7, (int) $this->door->refresh()->bundle_count);
 
-        $weight = $this->product('وزن', 'W-1', null, 'weight', ['bundle_count' => 7, 'profile_thickness' => 'thin', 'is_open_profile' => false, 'area' => 2]);
+        $weight = $this->product('وزن', 'W-1', null, 'weight', ['bundle_count' => 7, 'profile_thickness' => 'thin', 'is_open_profile' => false, 'area' => 2], $this->category);
         $state = $this->editState($weight->id);
         $this->assertSame(0, $state['is_open_profile']);
 
@@ -477,14 +432,6 @@ class ItemTreePagesTest extends TestCase
         $this->assertNull($weight->profile_thickness);
         $this->assertNull($weight->is_open_profile);
         $this->assertNull($weight->area);
-    }
-
-    public function test_pieces_of_one_main_item_can_share_a_name(): void
-    {
-        $this->saveItem(['name' => $this->sub->name, 'pricing_type' => 'weight', 'main_product_id' => $this->main->id])
-            ->assertSessionHasNoErrors();
-
-        $this->assertSame(2, Product::query()->where('main_product_id', $this->main->id)->count());
     }
 
     /* ---------- التوأم بعد الاستيراد (من LegacyImportMainItemTest) ---------- */

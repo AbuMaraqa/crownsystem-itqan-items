@@ -275,7 +275,7 @@ class ProductSearchTest extends TestCase
                 ->etc());
 
         // فتح صف الصنف يفتح بطاقته.
-        $this->getJson(route('products.tree.items.edit', $this->door->id))->assertOk()->assertJsonPath('id', $this->door->id);
+        $this->getJson(route('products.tree.items.edit', $this->door->id))->assertOk()->assertJsonPath('product.id', $this->door->id);
 
         // البحث داخل الفئة المختارة وحدها.
         $this->assertNotSame([], $this->treeRows(['q' => 'سحاب'])['rows']);

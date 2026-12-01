@@ -11,12 +11,13 @@ use Inertia\Inertia;
 use Inertia\Response;
 use Modules\Items\Entities\Category;
 use Modules\Items\Entities\Product;
-use Modules\Items\Http\Requests\Admin\ItemTreeCardRequest;
 use Modules\Items\Http\Requests\Admin\ItemTreeCategoryRequest;
+use Modules\Items\Http\Requests\Admin\ProductRequest;
 use Modules\Items\Repositories\Contracts\ItemTreeRepositoryInterface;
-use Modules\Items\Services\ItemCardService;
 use Modules\Items\Services\ItemTreeService;
+use Modules\Items\Services\ProductService;
 use Modules\Items\Support\CategorySearch;
+use Modules\Items\Support\ProductFormData;
 use Modules\Items\Support\ProductSearch;
 use Modules\Items\Support\Search\SearchFilters;
 
@@ -32,7 +33,6 @@ class ItemTreeController extends Controller
     public function __construct(
         private readonly ItemTreeRepositoryInterface $tree,
         private readonly ItemTreeService $treeService,
-        private readonly ItemCardService $cards,
     ) {}
 
     public function index(Request $request): Response
@@ -141,56 +141,29 @@ class ItemTreeController extends Controller
     /* ---------- بطاقة الصنف ---------- */
 
     /**
-     * بطاقة صنف جديد بسياق الشجرة: الفئة المختارة، الصنف الرئيسي المعروض، الصف المحدد، او
-     * الصنف الرئيسي الثابت لاضافة مقطع.
+     * نافذة الصنف هي بطاقة الصنف نفسها (ProductFormData، ProductRequest، ProductService)؛ الحفظ
+     * يبقى في الشجرة ويعرض الصنف المحفوظ.
      */
-    public function createItem(Request $request): JsonResponse
+    public function createItem(ProductFormData $form): JsonResponse
     {
-        $fixedMain = $request->integer('fixed_main') ?: null;
-
-        if ($fixedMain) {
-            $main = Product::query()->findOrFail($fixedMain);
-            abort_unless($this->treeService->isMain($main), 422);
-        }
-
-        return response()->json($this->cards->create(
-            $request->integer('category') ?: null,
-            $request->integer('product') ?: null,
-            $request->integer('highlighted') ?: null,
-            $fixedMain,
-        ));
+        return response()->json($form->create());
     }
 
-    public function editItem(int $product): JsonResponse
+    public function editItem(int $product, ProductFormData $form): JsonResponse
     {
-        return response()->json($this->cards->edit(Product::query()->findOrFail($product)));
+        return response()->json($form->edit($product));
     }
 
-    public function storeItem(ItemTreeCardRequest $request): RedirectResponse
+    public function storeItem(ProductRequest $request, ProductService $products): RedirectResponse
     {
-        $product = $this->cards->save(
-            null,
-            $request->state(),
-            $request->integer('category_id') ?: null,
-            $request->integer('fixed_main_id') ?: null,
-            $request->file('image'),
-        );
-
-        return $this->itemSaved($product);
+        return $this->itemSaved($products->create($request->forService(), app()->getLocale(), $request->user()->id));
     }
 
-    public function updateItem(ItemTreeCardRequest $request, int $product): RedirectResponse
+    public function updateItem(ProductRequest $request, ProductService $products, int $product): RedirectResponse
     {
-        $saved = $this->cards->save(
-            Product::query()->findOrFail($product),
-            $request->state(),
-            $request->integer('category_id') ?: null,
-            null,
-            $request->file('image'),
-            $request->boolean('remove_image'),
-        );
+        $model = Product::query()->whereNull('parent_id')->findOrFail($product);
 
-        return $this->itemSaved($saved);
+        return $this->itemSaved($products->update($model, $request->forService(), app()->getLocale(), $request->user()->id));
     }
 
     /* ---------- بطاقة الفئة ---------- */
