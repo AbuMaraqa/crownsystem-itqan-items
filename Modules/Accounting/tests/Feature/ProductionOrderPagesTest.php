@@ -22,6 +22,7 @@ use Modules\Accounting\Enums\AccountingPeriodStatus;
 use Modules\Accounting\Enums\ProductionOrderStatus;
 use Modules\Accounting\Enums\SalesOrderStatus;
 use Modules\Accounting\Enums\StockMovementType;
+use Modules\Accounting\Services\InventoryAccounts;
 use Modules\Accounting\Services\StockLedgerService;
 use Modules\Accounting\tests\Unit\ConsolidatedTestFactory;
 use Modules\Core\Entities\User;
@@ -313,7 +314,7 @@ class ProductionOrderPagesTest extends TestCase
 
         $empty = $order->outputs->firstWhere('product_id', $other->id);
         $this->post(route('accounting.production-orders.complete', $order))
-            ->assertSessionHas('error', __('Enter the quantity of the produced item ":item" before posting.', ['item' => $empty->product?->name ?? $empty->description]));
+            ->assertSessionHas('error', __('Enter the quantity or weight of the produced item ":item" before posting.', ['item' => $empty->product?->name ?? $empty->description]));
 
         $order->refresh();
         $this->assertSame(ProductionOrderStatus::DRAFT, $order->status);
@@ -331,6 +332,44 @@ class ProductionOrderPagesTest extends TestCase
         $this->assertNotNull($order->journal_entry_id);
         $this->assertSame(1.0, $this->onHand($other));
         $this->assertSame(182.0, round((float) StockMovement::query()->where('type', StockMovementType::PRODUCTION_IN->value)->sum('total_cost'), 4));
+    }
+
+    /**
+     * صنف الوزن يُنتَج بوزنه وكميته صفر: صنف مخزَّن بالكغم يدخل كيلوه، ولون مقطع في مجموعة سعر
+     * يدخل كيلوه على مجموعته بلا قطع؛ والتكلفة (182) تتوزع بالوزن 25 : 15 وقيد المخزون يساويها.
+     */
+    public function test_a_weight_output_with_a_weight_and_no_quantity_is_posted(): void
+    {
+        $this->signIn();
+        $salesOrder = $this->salesOrder();
+        $rubber = ConsolidatedTestFactory::product('weight');
+        [$group, $colour] = $this->priceGroup();
+        $this->assertTrue(app(StockLedgerService::class)->storesByWeight($rubber));
+
+        $outputs = [['product_id' => $rubber->id, 'quantity' => 0, 'weight' => 25], ['product_id' => $colour->id, 'quantity' => 0, 'weight' => 15]];
+        $this->post(route('accounting.production-orders.store'), $this->payload($salesOrder, ['outputs' => $outputs]))->assertRedirect();
+
+        $order = ProductionOrder::query()->firstOrFail();
+        $this->stock(Product::query()->findOrFail($salesOrder->items()->value('product_id')), 4, 8);
+
+        $this->assertActionDone($this->post(route('accounting.production-orders.complete', $order)));
+        $order->refresh();
+
+        $this->assertSame(ProductionOrderStatus::COMPLETED, $order->status);
+        $this->assertSame(25.0, $this->onHand($rubber));
+        $this->assertSame(15.0, app(StockLedgerService::class)->groupOnHand($group->id));
+        $this->assertSame(0.0, $this->onHand($colour), 'No pieces are received with quantity 0.');
+
+        $received = round((float) StockMovement::query()->where('type', StockMovementType::PRODUCTION_IN->value)->sum('total_cost'), 4);
+        $this->assertSame(182.0, $received);
+        $this->assertSame([113.75, 68.25], $order->outputs->sortBy('sort_order')->map(fn ($line) => (float) $line->total_cost)->values()->all());
+
+        // الدفتر: 182 دخل - 32 مواد خرجت = 150، وهو صافي حساب المخزون في القيد.
+        $ledgerNet = round((float) StockMovement::query()->where('sourceable_type', $order->getMorphClass())->where('sourceable_id', $order->id)->sum('total_cost'), 4);
+        $inventory = $order->journalEntry->lines()->where('account_id', app(InventoryAccounts::class)->warehouseAccountId($this->warehouse->refresh()))->get();
+        $this->assertSame(150.0, $ledgerNet);
+        $this->assertSame($ledgerNet, round((float) $inventory->sum('debit') - (float) $inventory->sum('credit'), 4));
+        $this->assertSame(182.0, (float) $order->total_cost);
     }
 
     /**
