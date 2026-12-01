@@ -2,6 +2,7 @@
 
 namespace Modules\Items\Entities;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -26,6 +27,9 @@ class Order extends Model
 {
     use SoftDeletes;
     use LogsActivity;
+
+    /** صلاحية قائمة الطلبات في لوحة التحكم؛ صاحبها يرى طلبات كل الزبائن في الواجهة البرمجية ايضاً. */
+    public const VIEW_ALL_PERMISSION = 'Order View List';
 
     /**
      * The attributes that are mass assignable.
@@ -95,6 +99,35 @@ class Order extends Model
     public function branch():BelongsTo
     {
         return $this->belongsTo(Branch::class);
+    }
+
+    /**
+     * طلبات المتجر التي يراها المستخدم عبر الواجهة البرمجية: صاحب صلاحية قائمة الطلبات يرى الكل،
+     * والزبون طلباته فقط.
+     */
+    public function scopeVisibleTo(Builder $query, ?User $user): Builder
+    {
+        if ($user === null) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        if ($user->can(self::VIEW_ALL_PERMISSION)) {
+            return $query;
+        }
+
+        return $query->where($this->qualifyColumn('user_id'), $user->id);
+    }
+
+    /**
+     * القاعدة نفسها لطلب واحد.
+     */
+    public function isVisibleTo(?User $user): bool
+    {
+        if ($user === null) {
+            return false;
+        }
+
+        return (int) $this->user_id === (int) $user->id || $user->can(self::VIEW_ALL_PERMISSION);
     }
 
 }

@@ -133,7 +133,9 @@ class SyncController extends Controller
     public function syncOrders(Request $request){
         $since = $request->input('since', '1970-01-01 00:00:00');
 
+        // الزبون يزامن طلباته فقط؛ صاحب صلاحية قائمة الطلبات يزامن الكل (Order::scopeVisibleTo).
         $orders = Order::query()
+            ->visibleTo($request->user())
             ->with([
                 'user',
                 'items.product.media',

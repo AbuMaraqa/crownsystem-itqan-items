@@ -95,6 +95,26 @@ class ProductionOrderService
         });
     }
 
+    /**
+     * يحفظ تعديلات النموذج (ما دام الأمر مفتوحاً وأُرسلت) ثم ينفذ الاجراء عليه (بدء/ترحيل)، في
+     * معاملة واحدة: رفض الاجراء لا يُبقي الحفظ نصف منجز. كـ SalesOrderService::saveThen.
+     *
+     * @template T
+     *
+     * @param  callable(ProductionOrder): T  $action
+     * @return T
+     */
+    public function saveThen(ProductionOrder $order, ?array $data, callable $action): mixed
+    {
+        return DB::transaction(function () use ($order, $data, $action) {
+            if ($data !== null && $order->canBeEdited()) {
+                $order = $this->update($order, $data);
+            }
+
+            return $action($order);
+        });
+    }
+
     public function delete(ProductionOrder $order): void
     {
         if (! $order->canBeDeleted()) {

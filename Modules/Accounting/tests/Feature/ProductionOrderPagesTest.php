@@ -478,4 +478,69 @@ class ProductionOrderPagesTest extends TestCase
         $this->post(route('accounting.production-orders.start', $order))->assertSessionHas('success');
         $this->assertSame(ProductionOrderStatus::IN_PROGRESS, $order->refresh()->status);
     }
+
+    /**
+     * أمر محفوظ (اصناف 32 + أجر 150 = 182) ومادته في المخزن، ونموذج معدّل (أجر مقطوع 50) يُرسل مع الاجراء.
+     *
+     * @return array{0: ProductionOrder, 1: array<string, mixed>}
+     */
+    private function savedOrderAndEditedForm(bool $withStock = true): array
+    {
+        $salesOrder = $this->salesOrder();
+        $this->signIn();
+        $this->post(route('accounting.production-orders.store'), $this->payload($salesOrder))->assertRedirect();
+        $order = ProductionOrder::query()->firstOrFail();
+        $this->assertSame(182.0, (float) $order->total_cost);
+
+        if ($withStock) {
+            $this->stock(Product::query()->findOrFail($salesOrder->items()->value('product_id')), 4, 8);
+        }
+
+        return [$order, $this->payload($salesOrder, [
+            'labor' => [['worker_name' => 'عامل', 'description' => 'تركيب', 'rate_basis' => 'fixed', 'quantity' => 9, 'rate' => 50]],
+        ])];
+    }
+
+    public function test_start_and_complete_without_the_update_permission_ignore_the_sent_form(): void
+    {
+        [$order, $edited] = $this->savedOrderAndEditedForm();
+
+        $this->signIn(['Start']);
+        $this->assertActionDone($this->post(route('accounting.production-orders.start', $order), $edited));
+        $order->refresh();
+        $this->assertSame(ProductionOrderStatus::IN_PROGRESS, $order->status);
+        $this->assertSame(182.0, (float) $order->total_cost);
+
+        $this->signIn(['Complete']);
+        $this->assertActionDone($this->post(route('accounting.production-orders.complete', $order), $edited));
+        $order->refresh();
+        $this->assertSame(ProductionOrderStatus::COMPLETED, $order->status);
+        $this->assertSame(182.0, (float) $order->total_cost, 'The form is not saved without Production Order Update.');
+        $this->assertSame(['تجميع'], $order->labor()->pluck('description')->all());
+    }
+
+    public function test_complete_with_the_update_permission_saves_the_sent_form_first(): void
+    {
+        [$order, $edited] = $this->savedOrderAndEditedForm();
+
+        $this->signIn(['Complete', 'Update']);
+        $this->assertActionDone($this->post(route('accounting.production-orders.complete', $order), $edited));
+        $order->refresh();
+        $this->assertSame(ProductionOrderStatus::COMPLETED, $order->status);
+        $this->assertSame(82.0, (float) $order->total_cost, 'Saved form: 32 + lump-sum 50.');
+        $this->assertSame(['تركيب'], $order->labor()->pluck('description')->all());
+    }
+
+    public function test_a_refused_complete_does_not_keep_the_saved_form(): void
+    {
+        // بلا رصيد للمادة: الترحيل يُرفض، فيُلغى حفظ النموذج معه.
+        [$order, $edited] = $this->savedOrderAndEditedForm(withStock: false);
+
+        $this->signIn(['Complete', 'Update']);
+        $this->post(route('accounting.production-orders.complete', $order), $edited)->assertSessionHas('error');
+        $order->refresh();
+        $this->assertSame(ProductionOrderStatus::DRAFT, $order->status);
+        $this->assertSame(182.0, (float) $order->total_cost);
+        $this->assertSame(['تجميع'], $order->labor()->pluck('description')->all());
+    }
 }
