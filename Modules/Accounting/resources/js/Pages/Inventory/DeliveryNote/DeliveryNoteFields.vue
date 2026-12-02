@@ -98,7 +98,8 @@ const onHand = (line: DeliveryLine): number => num(context.value.levels[line.pro
 const short = (line: DeliveryLine): boolean => !props.readonly && num(line.quantity) > onHand(line) + 0.00005;
 const remaining = (line: DeliveryLine): number => (props.readonly ? Math.max(line.outstanding - num(line.quantity), 0) : line.outstanding);
 const sum = (lines: DeliveryLine[], pick: (line: DeliveryLine) => number): number => lines.reduce((total, line) => total + pick(line), 0);
-const rowClass = (line: DeliveryLine): string => (short(line) ? 'bg-error-50 dark:bg-error-500/10' : num(line.quantity) > 0 ? '' : 'opacity-60');
+/** A shortage stops posting: its color wins over the item's stock limit color. */
+const rowClass = (line: DeliveryLine): string => (short(line) ? 'bg-error-50! dark:bg-error-500/10!' : num(line.quantity) > 0 ? '' : 'opacity-60');
 
 const totalQuantity = computed(() => sum(props.form.items, (line) => num(line.quantity)));
 const totalWeight = computed(() => sum(props.form.items, (line) => num(line.quantity) * line.weight_per_unit));
@@ -170,7 +171,7 @@ const columns = computed(() => (props.canSeeCost ? 7 : 6));
                 </div>
             </div>
 
-            <LinesTable :lines="form.items" :columns="columns" :empty="t('Everything on this sales order has been delivered.')" :row-class="rowClass">
+            <LinesTable :lines="form.items" :readonly="readonly" :columns="columns" :empty="t('Everything on this sales order has been delivered.')" :row-class="rowClass">
                 <template #head>
                     <th class="w-24 px-2 py-2.5 text-end font-medium">{{ t('Ordered') }}</th>
                     <th class="w-28 px-2 py-2.5 text-end font-medium">{{ t('Previously Delivered') }}</th>

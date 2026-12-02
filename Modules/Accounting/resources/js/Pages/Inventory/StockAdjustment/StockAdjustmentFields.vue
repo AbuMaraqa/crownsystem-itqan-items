@@ -294,7 +294,7 @@ const kgInput = [numberInput, 'w-24 text-center'];
                 </div>
             </div>
 
-            <LinesTable :lines="form.items" :columns="columns" :empty="t('Add items using the search box or a barcode scanner.')">
+            <LinesTable :lines="form.items" :readonly="readonly" :columns="columns" :empty="t('Add items using the search box or a barcode scanner.')">
                 <template #head>
                     <th class="w-40 px-2 py-2.5 text-start font-medium">{{ t('Location') }}</th>
                     <th v-if="!isOpening" class="w-24 px-2 py-2.5 text-end font-medium">{{ t('System Qty') }}</th>

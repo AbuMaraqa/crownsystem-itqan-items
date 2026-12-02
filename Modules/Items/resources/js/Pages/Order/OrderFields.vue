@@ -9,6 +9,7 @@ import TextareaInput from '@/Components/form/TextareaInput.vue';
 import TextInput from '@/Components/form/TextInput.vue';
 import { t } from '@/lib/i18n';
 import { route } from '@/lib/route';
+import { useStockTones } from '@modules/Accounting/resources/js/Pages/parts/useStockTones';
 
 import type { OrderForm, OrderFormOptions, OrderLine } from './parts/types';
 
@@ -30,6 +31,8 @@ const subTotal = computed(() => props.form.items.reduce((sum, line) => sum + Num
 const grandTotal = computed(() => subTotal.value + Number(props.form.delivery_fee || 0));
 const money = (value: number): string => value.toFixed(2);
 
+const stockTones = useStockTones(() => props.form.items.map((line) => line.product_id));
+
 const newLine = (): OrderLine => ({ product_id: null, quantity: 1, price: 0 });
 
 function picked(line: OrderLine, option: Option & { price?: number }): void {
@@ -49,7 +52,7 @@ function picked(line: OrderLine, option: Option & { price?: number }): void {
 
             <Repeater v-model="form.items" name="items" :errors="form.errors" :label="t('Products')" :add-label="t('Add Product')" :reorderable="false" :new-item="newLine">
                 <template #item="{ item, error }">
-                    <div class="grid gap-3 md:grid-cols-3">
+                    <div class="grid gap-3 md:grid-cols-3" :class="stockTones.rowClass(item.product_id) && ['-m-3 rounded-b-lg p-3', stockTones.rowClass(item.product_id)]" :title="stockTones.label(item.product_id)">
                         <RemoteSelect v-model="item.product_id" :url="lookup('products')" :initial="options.labels.products" :label="t('Product')" :error="error('product_id')" required @picked="(option) => picked(item, option)" />
                         <TextInput v-model="item.quantity" type="number" min="1" step="1" :label="t('Quantity')" :error="error('quantity')" required />
                         <TextInput :model-value="money(Number(item.price || 0))" :label="t('Price per unit')" disabled dir="ltr" />

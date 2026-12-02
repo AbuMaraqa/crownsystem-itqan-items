@@ -36,6 +36,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
                 Route::controller(StockBalanceController::class)->prefix('stock')->as('stock.')->group(function () {
                     Route::get('/', 'index')->name('index')->can('Stock View List');
                     Route::get('/price-groups', 'priceGroups')->name('price-groups')->can('Stock View List');
+                    Route::post('/line-statuses', 'lineStatuses')->name('line-statuses')->can('Stock View List');
                 });
 
                 Route::controller(ItemStockCardController::class)->prefix('items')->as('item-card')->group(function () {

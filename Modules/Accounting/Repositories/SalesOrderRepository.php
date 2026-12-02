@@ -35,6 +35,7 @@ class SalesOrderRepository extends BaseEloquentRepository implements SalesOrderR
                 'directSupplier',
                 'client',
                 'warehouse.translations',
+                'media',
                 'currency',
                 'tax',
             ])

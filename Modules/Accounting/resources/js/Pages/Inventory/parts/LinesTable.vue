@@ -4,13 +4,15 @@ import { computed } from 'vue';
 import { t } from '@/lib/i18n';
 import { Package } from '@/lib/icons';
 
+import { useStockTones } from '../../parts/useStockTones';
 import type { GroupedLine } from './types';
 
 /**
  * The look of the shared items grid for an inventory document's lines: one row per main (weight)
  * item with its sub-items in an always-open panel underneath, and a row of its own for every
  * other item. The page gives the cells after "# | Item | Barcode" through slots, once for a line
- * (`cells`, `nested` inside a panel) and once for a main row's totals (`main`).
+ * (`cells`, `nested` inside a panel) and once for a main row's totals (`main`). While the document is
+ * open, a line whose item reached a stock limit is colored (useStockTones).
  *
  * A price group's own kg row (`group_row`) is not listed among its colours: `main` receives it as
  * `row` (with its index in `lines`) so the page puts the kg cells in the group's header. A group
@@ -22,10 +24,13 @@ const props = withDefaults(
         /** Extra header cells after "# | Item | Barcode" (also used by the panels). */
         columns: number;
         empty?: string;
+        readonly?: boolean;
         rowClass?: (line: Line) => string;
     }>(),
-    { empty: '', rowClass: () => '' },
+    { empty: '', readonly: false, rowClass: () => '' },
 );
+
+const stockTones = useStockTones(() => (props.readonly ? [] : props.lines.map((line) => line.product_id)));
 
 interface Entry {
     line: Line;
@@ -102,7 +107,7 @@ const total = computed(() => props.columns + 3);
                                             </tr>
                                         </thead>
                                         <tbody>
-                                            <tr v-for="(entry, position) in group.entries" :key="entry.index" class="border-t border-line" :class="rowClass(entry.line)">
+                                            <tr v-for="(entry, position) in group.entries" :key="entry.index" class="border-t border-line" :class="[stockTones.rowClass(entry.line.product_id), rowClass(entry.line)]" :title="stockTones.label(entry.line.product_id)">
                                                 <td class="px-2 py-1.5 text-center text-muted tabular-nums" dir="ltr">{{ number + 1 }}.{{ position + 1 }}</td>
                                                 <td class="px-2 py-1.5">
                                                     <div class="text-gray-800 dark:text-gray-100">{{ entry.line.description }}</div>
@@ -120,7 +125,7 @@ const total = computed(() => props.columns + 3);
                 </template>
 
                 <template v-else>
-                    <tr v-for="entry in group.entries" :key="entry.index" class="hover:bg-gray-50/60 dark:hover:bg-white/[0.02]" :class="rowClass(entry.line)">
+                    <tr v-for="entry in group.entries" :key="entry.index" :class="[stockTones.rowClass(entry.line.product_id) || 'hover:bg-gray-50/60 dark:hover:bg-white/[0.02]', rowClass(entry.line)]" :title="stockTones.label(entry.line.product_id)">
                         <td class="px-2 py-2 text-center text-xs text-muted tabular-nums">{{ number + 1 }}</td>
                         <td class="px-2 py-2">
                             <div class="text-gray-900 dark:text-white">{{ entry.line.description }}</div>

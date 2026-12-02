@@ -47,6 +47,23 @@ export const toneRow: Partial<Record<Tone, string>> = {
     'stock-min-2': 'bg-stock-min-2/10 hover:bg-stock-min-2/15 dark:bg-stock-min-2/15 dark:hover:bg-stock-min-2/20',
 };
 
+/*
+ * Fields and computed figures let the row's color through, so the whole row is colored. An invalid field keeps
+ * its own background.
+ */
+const lineFields = '[&_input:not([aria-invalid=true])]:bg-transparent! [&_select]:bg-transparent! [&_td>div]:bg-transparent!';
+
+/**
+ * Background of a document line whose item reached a stock limit (useStockTones): stronger than `toneRow`, and
+ * also for an item out of stock (`danger`) or at / above its max (`info`).
+ */
+export const toneLineRow: Partial<Record<Tone, string>> = {
+    danger: `bg-error-200 dark:bg-error-500/35 ${lineFields}`,
+    info: `bg-blue-light-100 dark:bg-blue-light-500/20 ${lineFields}`,
+    'stock-min-1': `bg-stock-min-1/20 dark:bg-stock-min-1/25 ${lineFields}`,
+    'stock-min-2': `bg-stock-min-2/20 dark:bg-stock-min-2/25 ${lineFields}`,
+};
+
 /** A stock quantity at or below a minimum limit, or out of stock: the tones that color the quantity itself. */
 export function isLowStockTone(tone: Tone | null | undefined): tone is 'stock-min-1' | 'stock-min-2' | 'danger' {
     return tone === 'stock-min-1' || tone === 'stock-min-2' || tone === 'danger';

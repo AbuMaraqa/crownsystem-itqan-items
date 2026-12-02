@@ -133,7 +133,7 @@ class PurchaseOrderController extends Controller
     public function store(PurchaseOrderRequest $request): RedirectResponse
     {
         try {
-            $order = $this->service->save(null, $request->payload(), (array) $request->file('attachments', []));
+            $order = $this->service->save(null, $request->payload());
         } catch (DomainException $exception) {
             return back()->with('error', $exception->getMessage());
         }
@@ -167,7 +167,7 @@ class PurchaseOrderController extends Controller
             ],
             'supplier' => $this->option($order->client),
             'customer' => $this->option($order->directCustomer),
-            'attachments' => $order->getMedia('attachments')->map(fn ($media) => ['id' => $media->id, 'url' => $media->getUrl()])->values()->all(),
+            'attachments' => $order->attachmentRows(),
             'record' => [
                 'id' => $order->id,
                 'reference_no' => $order->reference_no,
@@ -317,13 +317,7 @@ class PurchaseOrderController extends Controller
 
     private function saveFrom(PurchaseOrderRequest $request, ?PurchaseOrder $order): PurchaseOrder
     {
-        return $this->service->save(
-            $order,
-            $request->payload(),
-            (array) $request->file('attachments', []),
-            (array) ($request->validated()['removed_attachments'] ?? []),
-            (array) ($request->validated()['attachment_order'] ?? []),
-        );
+        return $this->service->save($order, $request->payload());
     }
 
     /**
@@ -332,7 +326,7 @@ class PurchaseOrderController extends Controller
      */
     private function saveBeforeAction(PurchaseOrder $order): PurchaseOrder
     {
-        if (! request()->has('client_id') || ! $order->canBeEdited() || ! request()->user()->can('Purchase Order Update')) {
+        if (! request()->hasAny(['client_id', 'form_json']) || ! $order->canBeEdited() || ! request()->user()->can('Purchase Order Update')) {
             return $order;
         }
 

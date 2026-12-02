@@ -2,7 +2,6 @@
 import { router, useForm } from '@inertiajs/vue3';
 import { computed, watch } from 'vue';
 
-import type { ExistingImage } from '@/Components/form/ImageUpload.vue';
 import FormActions from '@/Components/form/FormActions.vue';
 import Badge from '@/Components/ui/Badge.vue';
 import Button from '@/Components/ui/Button.vue';
@@ -13,25 +12,24 @@ import { can, t } from '@/lib/i18n';
 import { CheckRead, CircleCheck, DollarSign, Inbox, Printer, Trash2, Truck, X } from '@/lib/icons';
 import { route } from '@/lib/route';
 
+import { type Attachment, noAttachmentChanges, submitWithAttachments } from '../parts/attachments/attachments';
 import type { Option } from '../parts/types';
 import PurchaseOrderFields from './PurchaseOrderFields.vue';
-import type { PurchaseOrderForm, PurchaseOrderOptions, PurchaseOrderRecord } from './types';
+import type { PurchaseOrderForm, PurchaseOrderOptions, PurchaseOrderRecord, PurchaseOrderValues } from './types';
 
 defineOptions({ layout: AdminLayout });
 
-type OrderValues = Omit<PurchaseOrderForm, 'attachments' | 'removed_attachments' | 'attachment_order'>;
-
 const props = defineProps<
     PurchaseOrderOptions & {
-        order: OrderValues;
+        order: PurchaseOrderValues;
         supplier: Option | null;
         customer: Option | null;
-        attachments: ExistingImage[];
+        attachments: Attachment[];
         record: PurchaseOrderRecord;
     }
 >();
 
-const blank = (order: OrderValues): PurchaseOrderForm => ({ ...order, attachments: [], removed_attachments: [], attachment_order: [] });
+const blank = (order: PurchaseOrderValues): PurchaseOrderForm => ({ ...order, ...noAttachmentChanges() });
 const form = useForm<PurchaseOrderForm>(blank(props.order));
 
 // After a save the server sends the lines again with their ids: the form starts from them, or the
@@ -47,20 +45,11 @@ watch(
 const id = computed(() => props.record.id);
 const editable = computed(() => props.record.editable);
 
-/** Files go as multipart, which only POST carries: the method travels as `_method`. */
-function save(): void {
-    if (form.attachments.length) {
-        form.transform((data) => ({ ...data, _method: 'put' })).post(route('accounting.purchase-orders.update', id.value), { preserveScroll: true });
-    } else {
-        form.transform((data) => data).put(route('accounting.purchase-orders.update', id.value), { preserveScroll: true });
-    }
-}
-
 /** An action saves the open changes first, as the old page did. */
 function act(name: string): void {
     const url = route(`accounting.purchase-orders.${name}`, id.value);
 
-    if (editable.value) form.transform((data) => data).post(url, { preserveScroll: true });
+    if (editable.value) submitWithAttachments(form, 'post', url);
     else router.post(url, {}, { preserveScroll: true });
 }
 
@@ -133,7 +122,7 @@ async function remove(): Promise<void> {
         </div>
     </div>
 
-    <form @submit.prevent="save">
+    <form @submit.prevent="submitWithAttachments(form, 'put', route('accounting.purchase-orders.update', id))">
         <PurchaseOrderFields
             :form="form"
             :options="props"

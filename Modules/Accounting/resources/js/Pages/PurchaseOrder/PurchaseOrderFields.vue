@@ -2,15 +2,17 @@
 import type { InertiaForm } from '@inertiajs/vue3';
 import { computed, ref, shallowRef, watch } from 'vue';
 
-import ImageUpload, { type ExistingImage } from '@/Components/form/ImageUpload.vue';
 import RemoteSelect from '@/Components/form/RemoteSelect.vue';
 import SelectInput from '@/Components/form/SelectInput.vue';
 import TextareaInput from '@/Components/form/TextareaInput.vue';
 import TextInput from '@/Components/form/TextInput.vue';
 import Card from '@/Components/ui/Card.vue';
+import Tabs from '@/Components/ui/Tabs.vue';
 import { t } from '@/lib/i18n';
 import { route } from '@/lib/route';
 
+import { type Attachment, attachmentCount } from '../parts/attachments/attachments';
+import AttachmentsField from '../parts/attachments/AttachmentsField.vue';
 import { createGridApi } from '../parts/items-grid/api';
 import ItemsGrid from '../parts/items-grid/ItemsGrid.vue';
 import { money } from '../parts/items-grid/useItemsGrid';
@@ -21,15 +23,15 @@ import { DIRECT, DOCUMENT, type PurchaseOrderForm, type PurchaseOrderOptions } f
 /**
  * The purchase order form, shared by the add and edit pages: supplier, dates, warehouse and delivery
  * type (to the warehouse, or shipped by the supplier straight to a customer), the items grid with
- * groups, lengths and an optional price (an approved purchase quotation overrides it), the total,
- * notes and image attachments. The server computes every amount again when saving.
+ * groups, lengths and an optional price (an approved purchase quotation overrides it) with the total,
+ * the attachments and the notes. The server computes every amount again when saving.
  */
 const props = defineProps<{
     form: InertiaForm<PurchaseOrderForm>;
     options: PurchaseOrderOptions;
     supplier?: Option | null;
     customer?: Option | null;
-    attachments?: ExistingImage[];
+    attachments?: Attachment[];
     readonly?: boolean;
     /** The delivery type stays once goods were received against the order. */
     deliveryLocked?: boolean;
@@ -37,13 +39,24 @@ const props = defineProps<{
 
 const totals = ref<Totals>({ sub_total: 0, items_discount: 0, document_discount: 0, tax_amount: 0, total_amount: 0 });
 const api = createGridApi(DOCUMENT, () => ({ partyId: props.form.client_id, exchangeRate: null }));
+const tab = ref('items');
 const salesOrders = shallowRef<Option[]>(props.options.salesOrderOptions);
 
 const isDirect = computed(() => props.form.delivery_type === DIRECT);
 const deliveryDisabled = computed(() => props.readonly || props.deliveryLocked);
 const gridContext = computed(() => ({ partyId: props.form.client_id, exchangeRate: null, warehouseId: props.form.warehouse_id }));
-const itemsError = computed(() => Object.entries(props.form.errors as Record<string, string>).find(([key]) => key === 'items' || key.startsWith('items.'))?.[1]);
-const attachmentsError = computed(() => Object.entries(props.form.errors as Record<string, string>).find(([key]) => key.startsWith('attachments'))?.[1]);
+const errors = computed(() => props.form.errors as Record<string, string>);
+const firstError = (prefix: string): string | undefined => Object.entries(errors.value).find(([key]) => key === prefix || key.startsWith(`${prefix}.`))?.[1];
+
+const tabs = computed(() => {
+    const files = attachmentCount(props.form, props.attachments);
+
+    return [
+        { value: 'items', label: t('Items List'), hasError: Boolean(firstError('items')) },
+        { value: 'attachments', label: files ? `${t('Order Attachments')} (${files})` : t('Order Attachments'), hasError: Boolean(firstError('attachments')) },
+        { value: 'notes', label: t('Notes'), hasError: Boolean(errors.value.notes) },
+    ];
+});
 
 watch(
     () => props.form.delivery_type,
@@ -123,45 +136,38 @@ watch(
             </div>
         </Card>
 
-        <Card :title="t('Items List')" :description="t('Add items one by one, or pull in a whole category at once.')">
-            <ItemsGrid
-                v-model:items="form.items"
-                v-model:totals="totals"
-                :config="{ document: DOCUMENT, editable: !readonly, showLength: true }"
-                :context="gridContext"
-                :error="itemsError"
-            />
-            <div class="mt-4 flex justify-end">
-                <div class="flex min-w-64 items-center justify-between gap-6 rounded-lg border border-brand-200 bg-brand-50 px-4 py-2.5 dark:border-brand-500/25 dark:bg-brand-500/10">
-                    <span class="text-sm font-semibold text-gray-900 dark:text-white">{{ t('Total Amount') }}</span>
-                    <span class="tabular-nums text-base font-bold text-brand-700 dark:text-brand-300" dir="ltr">{{ money(totals.total_amount) }}</span>
-                </div>
-            </div>
+        <Card>
+            <Tabs v-model="tab" :tabs="tabs">
+                <template #items>
+                    <p class="mb-4 text-sm text-muted">{{ t('Add items one by one, or pull in a whole category at once.') }}</p>
+                    <ItemsGrid
+                        v-model:items="form.items"
+                        v-model:totals="totals"
+                        :config="{ document: DOCUMENT, editable: !readonly, showLength: true }"
+                        :context="gridContext"
+                        :error="firstError('items')"
+                    />
+                    <div class="mt-4 flex justify-end">
+                        <div class="flex min-w-64 items-center justify-between gap-6 rounded-lg border border-brand-200 bg-brand-50 px-4 py-2.5 dark:border-brand-500/25 dark:bg-brand-500/10">
+                            <span class="text-sm font-semibold text-gray-900 dark:text-white">{{ t('Total Amount') }}</span>
+                            <span class="tabular-nums text-base font-bold text-brand-700 dark:text-brand-300" dir="ltr">{{ money(totals.total_amount) }}</span>
+                        </div>
+                    </div>
+                </template>
+                <template #attachments>
+                    <AttachmentsField
+                        v-model:files="form.attachments"
+                        v-model:removed="form.removed_attachments"
+                        v-model:order="form.attachment_order"
+                        :existing="attachments"
+                        :readonly="readonly"
+                        :errors="errors"
+                    />
+                </template>
+                <template #notes>
+                    <TextareaInput v-model="form.notes" :label="t('Notes')" :hint="t('Any note that should stay with this order.')" :rows="6" :disabled="readonly" :error="form.errors.notes" />
+                </template>
+            </Tabs>
         </Card>
-
-        <div class="grid gap-4 lg:grid-cols-2">
-            <Card :title="t('Notes')">
-                <TextareaInput v-model="form.notes" :hint="t('Any note that should stay with this order.')" :rows="6" :disabled="readonly" :error="form.errors.notes" />
-            </Card>
-            <Card :title="t('Attachments')">
-                <ImageUpload
-                    v-if="!readonly"
-                    :model-value="form.attachments"
-                    @update:model-value="form.attachments = Array.isArray($event) ? $event : $event ? [$event] : []"
-                    v-model:removed="form.removed_attachments"
-                    v-model:order="form.attachment_order"
-                    multiple
-                    reorderable
-                    :existing="attachments ?? []"
-                    :error="attachmentsError"
-                />
-                <div v-else-if="attachments?.length" class="grid grid-cols-3 gap-3 sm:grid-cols-4">
-                    <a v-for="image in attachments" :key="image.id" :href="image.url" target="_blank" rel="noopener" class="block overflow-hidden rounded-lg border border-line">
-                        <img :src="image.url" alt="" class="aspect-square w-full object-cover" />
-                    </a>
-                </div>
-                <p v-else class="text-sm text-muted">{{ t('No attachments.') }}</p>
-            </Card>
-        </div>
     </div>
 </template>

@@ -11,6 +11,8 @@ import Tabs from '@/Components/ui/Tabs.vue';
 import { t } from '@/lib/i18n';
 import { route } from '@/lib/route';
 
+import { type Attachment, attachmentCount } from '../parts/attachments/attachments';
+import AttachmentsField from '../parts/attachments/AttachmentsField.vue';
 import { createGridApi, getJson } from '../parts/items-grid/api';
 import CustomerMaterials from '../parts/items-grid/CustomerMaterials.vue';
 import DocumentTotals from '../parts/items-grid/DocumentTotals.vue';
@@ -24,7 +26,7 @@ import { DIRECT, DOCUMENT, type SalesOrderForm, type SalesOrderOptions } from '.
 /**
  * The sales order form, shared by the add and edit pages: the header (customer above the lines,
  * because their prices come from it; the quotation it comes from; the fulfillment source), the
- * items grid, the service lines, the customer's materials, notes and totals. Read only once the
+ * items grid, the service lines, the customer's materials, attachments, notes and totals. Read only once the
  * order is invoiced or cancelled. The server computes every amount again when saving.
  */
 const props = defineProps<{
@@ -34,6 +36,7 @@ const props = defineProps<{
     statusLabel: string;
     client?: Option | null;
     quotation?: Option | null;
+    attachments?: Attachment[];
     directSupplier?: Option | null;
     marginHint?: string | null;
     /** Ready to invoice by (d/m/Y), set when the order is confirmed. */
@@ -93,6 +96,7 @@ const tabs = computed(() => [
         label: `${t('Customer Materials')}${countLabel(props.form.customer_materials.filter((line) => line.product_id || line.description).length)}`,
         hasError: Boolean(firstError('customer_materials')),
     },
+    { value: 'attachments', label: `${t('Order Attachments')}${countLabel(attachmentCount(props.form, props.attachments))}`, hasError: Boolean(firstError('attachments')) },
     { value: 'notes', label: t('Notes'), hasError: Boolean(errors.value.notes) },
 ]);
 
@@ -263,6 +267,16 @@ function setMaterials(lines: CustomerMaterial[]): void {
                 </template>
                 <template #materials>
                     <CustomerMaterials :lines="form.customer_materials" :document="DOCUMENT" :editable="!readonly" :context="gridContext" :errors="errors" @update:lines="setMaterials" />
+                </template>
+                <template #attachments>
+                    <AttachmentsField
+                        v-model:files="form.attachments"
+                        v-model:removed="form.removed_attachments"
+                        v-model:order="form.attachment_order"
+                        :existing="attachments"
+                        :readonly="readonly"
+                        :errors="errors"
+                    />
                 </template>
                 <template #notes>
                     <TextareaInput v-model="form.notes" :label="t('Notes')" :rows="6" :disabled="readonly" :error="form.errors.notes" />
