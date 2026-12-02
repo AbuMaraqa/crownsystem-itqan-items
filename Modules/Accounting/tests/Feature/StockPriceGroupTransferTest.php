@@ -174,12 +174,64 @@ class StockPriceGroupTransferTest extends TestCase
             'product_id' => $this->groups['meshW45']->id, 'warehouse_id' => $this->main->id, 'quantity' => 4, 'weight' => 32.5,
             'unit_cost' => 0, 'type' => StockMovementType::OPENING, 'date' => now()->toDateString(),
         ]);
-        $service->post($service->create([
+        $piecesOnly = $service->post($service->create([
             'from_warehouse_id' => $this->main->id,
             'to_warehouse_id' => $this->branch->id,
             'items' => [['product_id' => $this->groups['meshW45']->id, 'quantity' => 4]],
         ]));
         $this->assertSame(4.0, $this->pieces($this->groups['meshW45'], $this->branch));
+        // بلا سطر كيلو لمجموعتها: وزن المستند وزن القطع 4 × 8.125.
+        $this->assertSame(32.5, (float) $piecesOnly->total_weight);
+    }
+
+    public function test_a_draft_saved_before_the_group_kg_arrived_is_checked_again_when_posted(): void
+    {
+        $white = $this->groups['white'];
+        $w45 = $this->groups['whiteW45'];
+        app(StockLedgerService::class)->receive([
+            'product_id' => $w45->id, 'warehouse_id' => $this->main->id, 'quantity' => 10, 'weight' => 81.25,
+            'unit_cost' => 0, 'type' => StockMovementType::OPENING, 'date' => now()->toDateString(),
+        ]);
+        $service = app(StockTransferService::class);
+        // لا كيلو للمجموعة في المرسل عند الحفظ: القطع وحدها مقبولة.
+        $draft = $service->create([
+            'from_warehouse_id' => $this->main->id,
+            'to_warehouse_id' => $this->branch->id,
+            'items' => [['product_id' => $w45->id, 'quantity' => 2]],
+        ]);
+
+        $this->openGroup($this->main, $white, 50, 5);
+
+        $this->assertRefused(__('Add the kg moved of :group: its pieces weigh :weight kg by calculation.', ['group' => self::WHITE, 'weight' => '16.25']), fn () => $service->post($draft));
+        $this->assertSame(InventoryDocumentStatus::DRAFT, $draft->refresh()->status);
+        $this->assertSame(10.0, $this->pieces($w45, $this->main));
+        $this->assertSame(50.0, $this->groupKg($white, $this->main));
+    }
+
+    public function test_group_levels_hide_the_stock_value_without_stock_value_view(): void
+    {
+        $white = $this->groups['white'];
+        $this->openGroup($this->main, $white, 100, 5);
+        $clerk = User::factory()->create();
+        $clerk->givePermissionTo(['Stock Transfer View List', 'Stock Transfer Create']);
+        $this->actingAs($clerk);
+
+        $this->getJson(route('accounting.inventory.transfers.warehouse', ['warehouse_id' => $this->main->id, 'group_ids' => [$white->id]]))
+            ->assertOk()
+            ->assertJsonPath('group_levels.'.$white->id.'.weight', 100)
+            ->assertJsonPath('group_levels.'.$white->id.'.value', null);
+
+        $draft = app(StockTransferService::class)->create([
+            'from_warehouse_id' => $this->main->id,
+            'to_warehouse_id' => $this->branch->id,
+            'items' => [['category_finish_id' => $white->id, 'quantity' => 10]],
+        ]);
+
+        $this->get(route('accounting.inventory.transfers.edit', $draft->id))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('fromContext.group_levels.'.$white->id.'.weight', 100)
+                ->where('fromContext.group_levels.'.$white->id.'.value', null));
     }
 
     public function test_the_transfer_screens_suggest_save_post_and_show_a_group_row(): void

@@ -187,16 +187,13 @@ class StockAdjustmentService
                 ['account_id' => $offsetAccount, 'debit' => $decrease, 'credit' => $increase],
             ]);
 
-            $items = $adjustment->items()->with('product')->get();
+            $items = $adjustment->items()->get();
 
             $adjustment->update([
                 'status' => InventoryDocumentStatus::POSTED->value(),
                 'total_cost' => round($increase - $decrease, 4),
                 'total_quantity' => round((float) $items->sum('quantity'), 4),
-                'total_weight' => $this->documentWeight($items->map(fn (StockAdjustmentItem $item) => [
-                    'weight' => (float) $item->weight,
-                    'is_colour' => $this->isColourLine($item),
-                ])->all()),
+                'total_weight' => $this->documentWeightOfLines($items),
                 'journal_entry_id' => $entry?->id,
                 'posted_at' => now(),
                 'posted_by' => auth()->id(),
@@ -466,6 +463,7 @@ class StockAdjustmentService
         $products = Product::query()->with('translations')->whereIn('id', collect($items)->pluck('product_id')->filter())->get()->keyBy('id');
         $groupLabels = PriceGroupSearch::labels(collect($items)->map(fn ($item) => GridLine::groupId((array) $item))->filter()->all());
         $ledger = app(StockLedgerService::class);
+        $colours = $ledger->groupPieces($products->keys()->all());
         $normalized = [];
         $countedGroups = [];
 
@@ -535,9 +533,9 @@ class StockAdjustmentService
                 throw new DomainException(__('Unit cost cannot be negative.'));
             }
 
-            $isColour = $ledger->isGroupPiece(StockKey::product((int) $product->id));
+            $colourGroup = $colours[(int) $product->id] ?? null;
 
-            if ($isColour) {
+            if ($colourGroup !== null) {
                 // لون المقطع في مجموعة سعر يتحرك بالعدد بلا قيمة؛ الكيلو وقيمته على مجموعته.
                 $unitCost = 0.0;
             } else {
@@ -569,7 +567,7 @@ class StockAdjustmentService
                 'notes' => $item['notes'] ?? null,
                 'sort_order' => $index,
                 'created_by' => auth()->id(),
-                'is_colour' => $isColour,
+                'colour_group' => $colourGroup,
             ];
         }
 
@@ -582,7 +580,8 @@ class StockAdjustmentService
 
     /**
      * سطر كيلو مجموعة سعر: الافتتاحي كيلو موجب بكلفة الكيلو المكتوبة او متوسط المجموعة، والجرد
-     * الكيلو الموزون مقابل رصيد كيلو المجموعة في المخزن، والتسوية كيلو موجب او سالب. null = سطر فارغ.
+     * الكيلو الموزون مقابل رصيد كيلو المجموعة في المخزن، والتسوية كيلو موجب او سالب. null = سطر
+     * فارغ (كيلو فارغ او صفر) يُترك كسطر الصنف الفارغ.
      *
      * @param  array<string, mixed>  $item
      * @return array<string, mixed>|null
@@ -613,8 +612,8 @@ class StockAdjustmentService
         } else {
             $quantity = $this->decimal($item['quantity'] ?? 0);
 
-            if ($type === StockAdjustmentType::OPENING && $quantity <= 0) {
-                throw new DomainException(__('Enter the opening kg of :group.', ['group' => $label]));
+            if ($type === StockAdjustmentType::OPENING && $quantity < 0) {
+                throw new DomainException(__('Opening balance quantities must be positive.'));
             }
 
             if ($quantity == 0) {
@@ -653,7 +652,7 @@ class StockAdjustmentService
             'notes' => $item['notes'] ?? null,
             'sort_order' => $index,
             'created_by' => auth()->id(),
-            'is_colour' => false,
+            'colour_group' => null,
         ];
     }
 
@@ -673,12 +672,6 @@ class StockAdjustmentService
         }
     }
 
-    private function isColourLine(StockAdjustmentItem $item): bool
-    {
-        return ! $item->isPriceGroupLine() && $item->product_id
-            && app(StockLedgerService::class)->isGroupPiece(StockKey::product((int) $item->product_id));
-    }
-
     private function totals(array $items): array
     {
         return [
@@ -693,7 +686,7 @@ class StockAdjustmentService
         $adjustment->items()->delete();
 
         foreach ($items as $item) {
-            unset($item['id'], $item['is_colour']);
+            unset($item['id'], $item['colour_group']);
             $adjustment->items()->create($item);
         }
     }

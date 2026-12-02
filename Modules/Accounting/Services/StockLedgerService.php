@@ -321,12 +321,31 @@ class StockLedgerService
      */
     public function isGroupPiece(StockKey $key): bool
     {
-        return ! $key->isGroup() && Product::query()
-            ->whereKey($key->id)
+        return ! $key->isGroup() && $this->groupPieces([$key->id]) !== [];
+    }
+
+    /**
+     * ألوان المقاطع من بين اصناف معطاة باستعلام واحد: [الصنف => مجموعة سعره].
+     *
+     * @param  array<int, int|string|null>  $productIds
+     * @return array<int, int>
+     */
+    public function groupPieces(array $productIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $productIds))));
+
+        if ($ids === []) {
+            return [];
+        }
+
+        return Product::query()
+            ->whereKey($ids)
             ->where('pricing_type', 'weight')
             ->whereNotNull('category_finish_id')
             ->whereRaw('COALESCE(length, 0) * COALESCE(weight_per_meter, 0) > 0')
-            ->exists();
+            ->pluck('category_finish_id', 'id')
+            ->map(fn ($groupId) => (int) $groupId)
+            ->all();
     }
 
     /**

@@ -91,6 +91,15 @@ class StockTransferService
                 throw new DomainException(__('The document must have at least one item.'));
             }
 
+            // مسودة حُفظت قبل وصول كيلو المجموعة الى المرسل: القاعدة تُعاد هنا برصيد لحظة الترحيل.
+            if ($transfer->from_warehouse_id !== $transfer->to_warehouse_id) {
+                $this->assertGroupRowsForColours(
+                    $this->colourQuantities($transfer->items->map(fn (StockTransferItem $item) => ['product_id' => $item->product_id, 'quantity' => (float) $item->quantity])->all()),
+                    $transfer->items->filter(fn (StockTransferItem $item) => $item->isPriceGroupLine())->pluck('category_finish_id')->map(fn ($id) => (int) $id)->all(),
+                    $transfer->from_warehouse_id,
+                );
+            }
+
             app(StockLevelService::class)->assertAvailable($transfer->from_warehouse_id, $transfer->items->map(fn (StockTransferItem $item) => [
                 ...StockKey::from($item)->attributes(),
                 'location_id' => $item->isPriceGroupLine() ? null : $item->from_location_id,
@@ -162,15 +171,10 @@ class StockTransferService
                 }
             }
 
-            $items = $transfer->items()->with('product')->get();
-
             $transfer->update([
                 'status' => InventoryDocumentStatus::POSTED->value(),
                 'total_cost' => $total,
-                'total_weight' => $this->documentWeight($items->map(fn (StockTransferItem $item) => [
-                    'weight' => (float) $item->weight,
-                    'is_colour' => ! $item->isPriceGroupLine() && $ledger->isGroupPiece(StockKey::product((int) $item->product_id)),
-                ])->all()),
+                'total_weight' => $this->documentWeightOfLines($transfer->items()->get()),
                 'journal_entry_id' => $entry?->id,
                 'posted_at' => now(),
                 'posted_by' => auth()->id(),
@@ -281,8 +285,7 @@ class StockTransferService
         $groupLabels = PriceGroupSearch::labels(collect($items)->map(fn ($item) => GridLine::groupId((array) $item))->filter()->all());
         $ledger = app(StockLedgerService::class);
         $sameWarehouse = $header['from_warehouse_id'] === $header['to_warehouse_id'];
-        // ألوان كل مجموعة في التحويل: [مجموعة => [صنف => عدد]].
-        $colours = [];
+        $colourGroups = $ledger->groupPieces($products->keys()->all());
 
         foreach (array_values($items) as $index => $item) {
             $this->assertOneOwner($item);
@@ -324,7 +327,7 @@ class StockTransferService
                     'notes' => $item['notes'] ?? null,
                     'sort_order' => $index,
                     'created_by' => auth()->id(),
-                    'is_colour' => false,
+                    'colour_group' => null,
                 ];
 
                 continue;
@@ -347,12 +350,6 @@ class StockTransferService
                 throw new DomainException(__('Within the same warehouse, choose a different destination location for :item.', ['item' => $product->name]));
             }
 
-            $isColour = $ledger->isGroupPiece(StockKey::product((int) $product->id));
-
-            if ($isColour) {
-                $colours[(int) $product->category_finish_id][$product->id] = ($colours[(int) $product->category_finish_id][$product->id] ?? 0) + $quantity;
-            }
-
             $normalized[] = [
                 'id' => $item['id'] ?? null,
                 'product_id' => $product->id,
@@ -369,7 +366,7 @@ class StockTransferService
                 'notes' => $item['notes'] ?? null,
                 'sort_order' => $index,
                 'created_by' => auth()->id(),
-                'is_colour' => $isColour,
+                'colour_group' => $colourGroups[(int) $product->id] ?? null,
             ];
         }
 
@@ -378,7 +375,11 @@ class StockTransferService
         }
 
         if (! $sameWarehouse) {
-            $this->assertGroupRowsForColours($colours, $normalized, $header['from_warehouse_id']);
+            $this->assertGroupRowsForColours(
+                $this->colourQuantities($normalized),
+                array_values(array_filter(array_column($normalized, 'category_finish_id'))),
+                $header['from_warehouse_id'],
+            );
         }
 
         return $normalized;
@@ -386,15 +387,15 @@ class StockTransferService
 
     /**
      * قطع ألوان مجموعة لها كيلو في المخزن المرسل لا تنتقل بلا كيلو مجموعتها، والا بقي الكيلو
-     * وقيمته في المرسل ووصلت القطع بلا وزن. الرسالة تذكر الوزن المحسوب لتكتبه الشاشة.
+     * وقيمته في المرسل ووصلت القطع بلا وزن. الرسالة تذكر الوزن المحسوب لتكتبه الشاشة. تُفحص عند
+     * الحفظ وعند الترحيل (برصيد لحظتها).
      *
-     * @param  array<int, array<int, float>>  $colours
-     * @param  array<int, array<string, mixed>>  $normalized
+     * @param  array<int, array<int, float>>  $colours  [مجموعة => [صنف => عدد]]
+     * @param  array<int, int>  $groupRowIds  مجموعات لها سطر كيلو في التحويل
      */
-    private function assertGroupRowsForColours(array $colours, array $normalized, int $fromWarehouseId): void
+    private function assertGroupRowsForColours(array $colours, array $groupRowIds, int $fromWarehouseId): void
     {
-        $withRow = array_filter(array_column($normalized, 'category_finish_id'));
-        $missing = array_diff(array_keys($colours), $withRow);
+        $missing = array_diff(array_keys($colours), $groupRowIds);
         $ledger = app(StockLedgerService::class);
         $messages = [];
 
@@ -414,6 +415,28 @@ class StockTransferService
         if ($messages !== []) {
             throw new DomainException(implode("\n", $messages));
         }
+    }
+
+    /**
+     * عدد قطع كل لون مقطع في سطور التحويل، مجمّعاً بمجموعة سعره: [مجموعة => [صنف => عدد]].
+     *
+     * @param  array<int, array<string, mixed>>  $lines  product_id و quantity
+     * @return array<int, array<int, float>>
+     */
+    private function colourQuantities(array $lines): array
+    {
+        $groups = app(StockLedgerService::class)->groupPieces(array_column($lines, 'product_id'));
+        $colours = [];
+
+        foreach ($lines as $line) {
+            $groupId = $groups[(int) ($line['product_id'] ?? 0)] ?? null;
+
+            if ($groupId !== null) {
+                $colours[$groupId][(int) $line['product_id']] = ($colours[$groupId][(int) $line['product_id']] ?? 0) + (float) $line['quantity'];
+            }
+        }
+
+        return $colours;
     }
 
     /**
@@ -447,7 +470,7 @@ class StockTransferService
         $transfer->items()->delete();
 
         foreach ($items as $item) {
-            unset($item['id'], $item['is_colour']);
+            unset($item['id'], $item['colour_group']);
             $transfer->items()->create($item);
         }
     }

@@ -37,21 +37,25 @@ return new class extends Migration
     }
 
     /**
-     * لا يُحذف سطر مجموعة مرحَّل بصمت: التراجع يُرفض ما دام في الجدول سطر بلا صنف.
+     * لا يُحذف سطر مجموعة مرحَّل بصمت: التراجع يُرفض ما دام في احد الجدولين سطر بلا صنف، ويُفحص
+     * الجدولان قبل تعديل ايّ منهما فلا يبقى احدهما معدّلاً والآخر لا.
      */
     public function down(): void
     {
         $prefix = config('accounting.table_prefix');
+        $tables = array_filter(
+            self::TABLES,
+            fn (string $foreignKey, string $table) => Schema::hasTable($prefix.$table) && Schema::hasColumn($prefix.$table, 'category_finish_id'),
+            ARRAY_FILTER_USE_BOTH,
+        );
 
-        foreach (self::TABLES as $table => $foreignKey) {
-            if (! Schema::hasTable($prefix.$table) || ! Schema::hasColumn($prefix.$table, 'category_finish_id')) {
-                continue;
-            }
-
+        foreach (array_keys($tables) as $table) {
             if (DB::table($prefix.$table)->whereNull('product_id')->exists()) {
                 throw new RuntimeException("{$prefix}{$table} has price-group rows (no product_id); remove them before rolling back.");
             }
+        }
 
+        foreach ($tables as $table => $foreignKey) {
             Schema::table($prefix.$table, function (Blueprint $blueprint) use ($foreignKey) {
                 $blueprint->dropForeign($foreignKey);
                 $blueprint->dropColumn('category_finish_id');

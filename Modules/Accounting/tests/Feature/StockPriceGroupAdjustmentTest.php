@@ -110,16 +110,29 @@ class StockPriceGroupAdjustmentTest extends TestCase
         $this->assertSame(InventoryDocumentStatus::CANCELLED, $adjustment->refresh()->status);
     }
 
-    public function test_an_opening_group_row_needs_its_kg_and_a_cost_per_kg(): void
+    public function test_an_opening_group_row_needs_positive_kg_and_a_cost_per_kg(): void
     {
         $white = $this->groups['white'];
 
         $this->assertRefused(__('Enter the cost per kg of :group.', ['group' => self::WHITE]), fn () => $this->opening([
             ['category_finish_id' => $white->id, 'quantity' => 100],
         ]));
-        $this->assertRefused(__('Enter the opening kg of :group.', ['group' => self::WHITE]), fn () => $this->opening([
+        $this->assertRefused(__('Opening balance quantities must be positive.'), fn () => $this->opening([
+            ['category_finish_id' => $white->id, 'quantity' => -5, 'unit_cost' => 5],
+        ]));
+        // سطر كيلو فارغ او صفر يُترك كسطر الصنف الفارغ؛ وحده لا يكفي لمستند.
+        $this->assertRefused(__('The document must have at least one item.'), fn () => $this->opening([
             ['category_finish_id' => $white->id, 'quantity' => 0, 'unit_cost' => 5],
         ]));
+
+        $piecesOnly = $this->opening([
+            ['category_finish_id' => $white->id, 'quantity' => ''],
+            ['product_id' => $this->groups['whiteW45']->id, 'quantity' => 10],
+        ]);
+        $this->assertSame([$this->groups['whiteW45']->id], $piecesOnly->items->pluck('product_id')->all());
+        // بلا سطر كيلو لمجموعتها: وزن المستند وزن القطع المحسوب 10 × 8.125.
+        $this->assertSame(81.25, (float) $piecesOnly->total_weight);
+        $this->assertSame(0.0, $this->groupKg($white));
 
         // بعد رصيد بكلفة، كيلو بلا كلفة مكتوبة يأخذ متوسط كيلو المجموعة.
         $this->openGroup($this->warehouse, $white, 100, 5);
@@ -334,6 +347,40 @@ class StockPriceGroupAdjustmentTest extends TestCase
             ->assertOk()
             ->assertJsonPath('system_quantity', 100)
             ->assertJsonPath('average_cost', 5);
+    }
+
+    public function test_group_levels_hide_the_stock_value_without_stock_value_view(): void
+    {
+        $white = $this->groups['white'];
+        $this->openGroup($this->warehouse, $white, 100, 5, [[$this->groups['whiteW45'], 10]]);
+        $draft = app(StockAdjustmentService::class)->create([
+            'type' => 'count', 'warehouse_id' => $this->warehouse->id,
+            'items' => [['category_finish_id' => $white->id, 'counted_quantity' => 98]],
+        ]);
+
+        $clerk = User::factory()->create();
+        $clerk->givePermissionTo(['Stock Adjustment View List', 'Stock Adjustment Create', 'Stock Adjustment Update']);
+        $this->actingAs($clerk);
+
+        $this->getJson(route('accounting.inventory.adjustments.warehouse', ['warehouse_id' => $this->warehouse->id, 'group_ids' => [$white->id]]))
+            ->assertOk()
+            ->assertJsonPath('group_levels.'.$white->id.'.weight', 100)
+            ->assertJsonPath('group_levels.'.$white->id.'.value', null);
+
+        $this->get(route('accounting.inventory.adjustments.edit', $draft->id))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('context.group_levels.'.$white->id.'.weight', 100)
+                ->where('context.group_levels.'.$white->id.'.value', null));
+
+        $this->getJson(route('accounting.inventory.adjustments.line', ['category_finish_id' => $white->id, 'type' => 'count', 'warehouse_id' => $this->warehouse->id]))
+            ->assertOk()
+            ->assertJsonPath('average_cost', null);
+
+        // من يرى قيمة المخزون يراها.
+        $this->actingAs($this->user);
+        $this->getJson(route('accounting.inventory.adjustments.warehouse', ['warehouse_id' => $this->warehouse->id, 'group_ids' => [$white->id]]))
+            ->assertJsonPath('group_levels.'.$white->id.'.value', 500);
     }
 
     public function test_the_audit_command_lists_adjustments_whose_journal_differs_from_the_ledger_and_changes_nothing(): void
