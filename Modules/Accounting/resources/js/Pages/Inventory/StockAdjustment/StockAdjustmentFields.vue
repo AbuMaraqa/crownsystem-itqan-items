@@ -17,6 +17,7 @@ import DocumentAlert from '../parts/DocumentAlert.vue';
 import LinesTable from '../parts/LinesTable.vue';
 import SearchPicker from '../parts/SearchPicker.vue';
 import { groupIdOf, groupIds, groupRowOf, num, productIds, qty, qtyOrDash, type Option, type WarehouseContext } from '../parts/types';
+import { usePickedLoads } from '../parts/usePickedLoads';
 import { useWarehouseLevels } from '../parts/useWarehouseLevels';
 import type { AdjustmentForm, AdjustmentLine } from './types';
 
@@ -63,27 +64,46 @@ watch(
     },
 );
 
+const loads = usePickedLoads();
+
+/** Before saving or posting: waits for what is still loading; false when something picked could not be added. */
+async function flush(): Promise<boolean> {
+    const mark = loads.mark();
+
+    await loads.settle();
+
+    return !loads.failedSince(mark);
+}
+
+defineExpose({ flush });
+
+function onEnter(term: string, work: Promise<void>): void {
+    loads.load(`search:${term}`, term, () => work);
+}
+
 /** A price group's kg row (adjustments.line with category_finish_id), before the group's first colour. */
-async function addGroup(groupId: number, refresh = true): Promise<void> {
+async function addGroup(groupId: number, label: string | null | undefined): Promise<void> {
     if (!groupId || groupRowOf(props.form.items, groupId)) return;
 
-    try {
+    await loads.load(`group:${groupId}`, `${t('Group kg')} — ${label ?? t('Price Group')}`, async (signal) => {
         const line = await getJson<AdjustmentLine | null>(
             route('accounting.inventory.adjustments.line', { category_finish_id: groupId, type: props.form.type, warehouse_id: props.form.warehouse_id || undefined }),
+            signal,
         );
 
+        if (!line) throw new Error('No such price group');
+
         // A second pick of the same group while the first was loading.
-        if (!line || groupRowOf(props.form.items, groupId)) return;
+        if (groupRowOf(props.form.items, groupId)) return;
 
         const first = props.form.items.findIndex((item) => groupIdOf(item) === groupId);
 
         if (first === -1) props.form.items.push(line);
         else props.form.items.splice(first, 0, line);
 
-        if (refresh) await refreshLevels();
-    } catch {
-        // Nothing added; the user can try again.
-    }
+        // Only shown figures: saving does not wait for them.
+        refreshLevels();
+    });
 }
 
 /** Scanning an item already on the sheet (without a location) counts it once more. */
@@ -93,51 +113,48 @@ async function addProduct(option: Option): Promise<void> {
 
     if (existing) {
         existing[field] = num(existing[field]) + 1;
+        loads.clear(`product:${option.value}`);
 
         return;
     }
 
-    try {
+    await loads.load(`product:${option.value}`, option.label, async (signal) => {
         const line = await getJson<AdjustmentLine | null>(
             route('accounting.inventory.adjustments.line', { product_id: option.value, type: props.form.type, warehouse_id: props.form.warehouse_id || undefined }),
+            signal,
         );
 
-        if (!line) return;
+        if (!line) throw new Error('No such item');
 
         props.form.items.push(line);
+        refreshLevels();
 
         const groupId = groupIdOf(line);
 
-        if (groupId) await addGroup(groupId, false);
-
-        await refreshLevels();
-    } catch {
-        // Nothing added; the user can try again.
-    }
+        if (groupId) await addGroup(groupId, line.group_label);
+    });
 }
 
 // A new document opened with a colour (?product=): its group's kg row, as when the colour is added here.
-onMounted(async () => {
+onMounted(() => {
     if (props.readonly || props.saved) return;
 
-    const missing = groupIds(props.form.items).filter((groupId) => !groupRowOf(props.form.items, groupId));
-
-    for (const groupId of missing) await addGroup(groupId, false);
-
-    if (missing.length) await refreshLevels();
+    groupIds(props.form.items).forEach((groupId) => addGroup(groupId, props.form.items.find((line) => groupIdOf(line) === groupId)?.group_label));
 });
 
+/** A whole warehouse takes longer than an item. */
+const SHEET_LIMIT = 60_000;
 const loading = ref(false);
 
 /** The count sheet: the warehouse's items, or the colours of one price group, without those already listed. */
-async function loadCountSheet(priceGroupId: number | string | null): Promise<void> {
+async function loadCountSheet(priceGroupId: number | string | null, label = ''): Promise<void> {
     if (!props.form.warehouse_id) return;
 
     if (priceGroupId === null && !(await confirm({ title: t('Load all items stored in this warehouse?'), confirmLabel: t('Load Warehouse Items'), tone: 'primary' }))) return;
 
     loading.value = true;
 
-    try {
+    const work = async (signal: AbortSignal): Promise<void> => {
         const rows = await getJson<AdjustmentLine[]>(
             route('accounting.inventory.adjustments.count-sheet', {
                 warehouse_id: props.form.warehouse_id,
@@ -145,16 +162,18 @@ async function loadCountSheet(priceGroupId: number | string | null): Promise<voi
                 except: productIds(props.form.items),
                 except_groups: props.form.items.filter((line) => line.group_row).map(groupIdOf).filter(Boolean),
             }),
+            signal,
         );
 
         // A group's kg row once on the sheet (the server leaves out except_groups too): saving refuses a group counted twice.
         props.form.items.push(...rows.filter((row) => !row.group_row || !groupRowOf(props.form.items, Number(row.category_finish_id))));
-        await refreshLevels();
-    } catch {
-        // Nothing loaded; the user can try again.
-    } finally {
-        loading.value = false;
-    }
+        refreshLevels();
+    };
+
+    const warehouse = props.warehouseOptions.find((option) => String(option.value) === String(props.form.warehouse_id))?.label ?? '';
+
+    await loads.load(`sheet:${priceGroupId ?? ''}`, label || `${t('Items')} — ${warehouse}`, work, SHEET_LIMIT);
+    loading.value = false;
 }
 
 function removeLine(index: number): void {
@@ -216,7 +235,7 @@ const kgInput = [numberInput, 'w-24 text-center'];
 
 <template>
     <div class="grid gap-4">
-        <DocumentAlert />
+        <DocumentAlert :messages="loads.messages.value" @dismiss="loads.dismiss" />
 
         <Card>
             <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
@@ -248,16 +267,16 @@ const kgInput = [numberInput, 'w-24 text-center'];
                 </h2>
                 <div v-if="!readonly" class="flex flex-1 flex-wrap items-end justify-end gap-2">
                     <div class="w-full max-w-sm">
-                        <SearchPicker :url="route('accounting.inventory.adjustments.products')" :placeholder="t('Search item by name or scan barcode')" scanner @pick="addProduct" />
+                        <SearchPicker :url="route('accounting.inventory.adjustments.products')" :placeholder="t('Search item by name or scan barcode')" scanner @enter="onEnter" @pick="addProduct" />
                     </div>
                     <template v-if="isCount">
                         <div v-if="canPickGroups" class="w-64">
-                            <SearchPicker :url="route('accounting.inventory.adjustments.price-groups')" :placeholder="t('Load a price group...')" @pick="(option) => loadCountSheet(option.value)" />
+                            <SearchPicker :url="route('accounting.inventory.adjustments.price-groups')" :placeholder="t('Load a price group...')" @enter="onEnter" @pick="(option) => loadCountSheet(option.value, option.label)" />
                         </div>
                         <Button :loading="loading" :disabled="!form.warehouse_id" @click="loadCountSheet(null)"><List />{{ t('Load Warehouse Items') }}</Button>
                     </template>
                     <div v-else-if="canPickGroups" class="w-64">
-                        <SearchPicker :url="route('accounting.inventory.adjustments.price-groups')" :placeholder="t('Add a price group (kg)...')" @pick="(option) => addGroup(Number(option.value))" />
+                        <SearchPicker :url="route('accounting.inventory.adjustments.price-groups')" :placeholder="t('Add a price group (kg)...')" @enter="onEnter" @pick="(option) => addGroup(Number(option.value), option.label)" />
                     </div>
                 </div>
             </div>
@@ -377,7 +396,7 @@ const kgInput = [numberInput, 'w-24 text-center'];
                                 :class="iconButton"
                                 :aria-label="t('Add the group kg')"
                                 :title="t('Add the group kg')"
-                                @click="addGroup(groupIdOf(lines[0])!)"
+                                @click="addGroup(groupIdOf(lines[0])!, lines[0].group_label)"
                             >
                                 <PlusSmall />
                             </button>
@@ -405,7 +424,9 @@ const kgInput = [numberInput, 'w-24 text-center'];
                         <input v-if="!readonly" v-model="line.quantity" type="number" step="any" :class="[numberInput, 'w-24 text-center']" dir="ltr" />
                         <div v-else class="text-center font-semibold tabular-nums" dir="ltr">{{ qty(line.quantity) }}</div>
                     </td>
-                    <td v-if="canSeeCost" class="px-2 py-1">
+                    <!-- A piece of a price group has no cost of its own: it is on the group's kg. -->
+                    <td v-if="canSeeCost && line.group_piece" />
+                    <td v-else-if="canSeeCost" class="px-2 py-1">
                         <input v-if="!readonly" v-model="line.unit_cost" type="number" step="any" min="0" :placeholder="t('Average')" :class="[numberInput, 'w-28 text-center']" dir="ltr" />
                         <div v-else class="text-center tabular-nums" dir="ltr">{{ qtyOrDash(line.unit_cost) }}</div>
                     </td>

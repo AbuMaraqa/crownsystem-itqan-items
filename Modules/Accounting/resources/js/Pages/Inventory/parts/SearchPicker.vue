@@ -7,6 +7,7 @@ import { t } from '@/lib/i18n';
 import { QrCode, Search } from '@/lib/icons';
 
 import { getJson } from './api';
+import { REQUEST_LIMIT } from './keyedSync';
 import type { Option } from './types';
 
 /**
@@ -26,7 +27,11 @@ const props = withDefaults(
     { scanner: false, disabled: false, searchEmpty: false },
 );
 
-const emit = defineEmits<{ pick: [option: T] }>();
+const emit = defineEmits<{
+    pick: [option: T];
+    /** Enter or a scan: its search and pick; rejects when the search failed, so nothing was picked. */
+    enter: [term: string, work: Promise<void>];
+}>();
 
 const id = useId();
 const term = ref('');
@@ -36,27 +41,35 @@ const results = shallowRef<T[]>([]);
 let timer: ReturnType<typeof setTimeout> | undefined;
 let request: AbortController | undefined;
 
-function load(): Promise<void> {
+/** False when the search failed or a newer one replaced it. */
+function load(): Promise<boolean> {
     request?.abort();
-    request = new AbortController();
+
+    const current = new AbortController();
+    request = current;
 
     if (term.value.trim() === '' && !props.searchEmpty) {
         results.value = [];
 
-        return Promise.resolve();
+        return Promise.resolve(true);
     }
 
     loading.value = true;
+    const deadline = setTimeout(() => current.abort(), REQUEST_LIMIT);
     const separator = props.url.includes('?') ? '&' : '?';
 
-    return getJson<T[]>(`${props.url}${separator}q=${encodeURIComponent(term.value.trim())}`, request.signal)
+    return getJson<T[]>(`${props.url}${separator}q=${encodeURIComponent(term.value.trim())}`, current.signal)
         .then((found) => {
             results.value = found;
+
+            return true;
         })
         .catch(() => {
             // A newer search replaced this one, or the network failed: the list stays as it is.
+            return false;
         })
         .finally(() => {
+            clearTimeout(deadline);
             loading.value = false;
         });
 }
@@ -84,9 +97,18 @@ function pick(option: T): void {
 /** The scanner types the code then Enter: search now and take the first result. */
 async function onEnter(): Promise<void> {
     clearTimeout(timer);
-    await load();
 
-    if (results.value[0]) pick(results.value[0]);
+    const entered = term.value.trim();
+    const work = load().then((answered) => {
+        // The list may be an earlier search's: never pick from it.
+        if (!answered) throw new Error('Search failed');
+
+        if (results.value[0]) pick(results.value[0]);
+    });
+
+    if (entered) emit('enter', entered, work);
+
+    await work.catch(() => {});
 }
 
 function close(): void {

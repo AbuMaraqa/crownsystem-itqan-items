@@ -263,8 +263,10 @@ class StockPriceGroupAdjustmentTest extends TestCase
             ->assertJsonPath('0.description', self::WHITE)
             ->assertJsonPath('0.system_quantity', 100)
             ->assertJsonPath('0.group_row', true)
+            ->assertJsonPath('0.group_piece', false)
             ->assertJsonPath('0.group_key', 'group-'.$white->id)
             ->assertJsonPath('1.group_row', false)
+            ->assertJsonPath('1.group_piece', true)
             ->assertJsonPath('1.group_key', 'group-'.$white->id)
             ->assertJsonPath('2.group_key', 'group-'.$white->id);
 

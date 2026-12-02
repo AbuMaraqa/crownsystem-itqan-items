@@ -16,6 +16,8 @@ export interface GroupedLine {
     category_finish_id?: number | null;
     /** A price group's own kg row: LinesTable shows it in the group's header, not among its colours. */
     group_row?: boolean;
+    /** A colour that moves by count with no cost of its own (StockLedgerService::groupPieces). */
+    group_piece?: boolean;
 }
 
 export interface Placement {

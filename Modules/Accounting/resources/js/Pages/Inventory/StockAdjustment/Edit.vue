@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useForm } from '@inertiajs/vue3';
-import { computed, watch } from 'vue';
+import { computed, useTemplateRef, watch } from 'vue';
 
 import PageHeader from '@/Components/ui/PageHeader.vue';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
@@ -31,12 +31,17 @@ watch(
 
 const editable = computed(() => props.record.editable);
 
+/** Saving waits for the items still loading. */
+const fields = useTemplateRef<InstanceType<typeof StockAdjustmentFields>>('fields');
+
 const actions = useDocumentActions('adjustments', form, () => props.record.id, {
     postQuestion: t('Post this document? The stock will be updated.'),
     postLabel: t('Post'),
     cancelQuestion: t('Cancel this document? The stock will be reversed.'),
     cancelLabel: t('Cancel'),
-});
+}, { before: async () => (await fields.value?.flush()) ?? true });
+
+const { busy } = actions;
 </script>
 
 <template>
@@ -47,7 +52,7 @@ const actions = useDocumentActions('adjustments', form, () => props.record.id, {
                 entity="Stock Adjustment"
                 :record="record"
                 :savable="editable"
-                :processing="form.processing"
+                :processing="form.processing || busy"
                 :post-label="t('Post')"
                 :cancel-label="t('Cancel')"
                 :print-label="form.type === 'count' && record.is_draft ? t('Print Count Sheet') : t('Print')"
@@ -62,6 +67,7 @@ const actions = useDocumentActions('adjustments', form, () => props.record.id, {
     <DocumentMeta :record="record" :extra="[record.warehouse]" class="mb-4" />
 
     <StockAdjustmentFields
+        ref="fields"
         :form="form"
         :context="context"
         :warehouse-options="warehouseOptions"

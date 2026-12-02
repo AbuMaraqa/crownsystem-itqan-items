@@ -1812,6 +1812,7 @@
     "Calculated weight": "الوزن المحسوب",
     "Use the calculated weight": "استخدام الوزن المحسوب",
     "The kg of :group could not be calculated. Try again, or type the kg.": "تعذّر حساب وزن :group بالكغم. حاول مرة أخرى، أو أدخل الوزن يدويًا.",
+    "«:item» could not be loaded and was not added. Try again, or save without it.": "تعذّر تحميل «:item» فلم يُضَف. حاول مرة أخرى، أو احفظ المستند من دونه.",
     "Colours": "الألوان",
     "The item holds no stock of its own; its balance is the total of its colours.": "لا رصيد للصنف نفسه؛ رصيده مجموع أرصدة ألوانه.",
     "Sub-items belong to a price group line; pick the colour group first.": "القطع تكون داخل سطر مجموعة سعر؛ اختر مجموعة اللون أولًا.",

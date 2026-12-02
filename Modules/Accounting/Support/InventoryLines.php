@@ -4,6 +4,7 @@ namespace Modules\Accounting\Support;
 
 use Modules\Accounting\Entities\Warehouse;
 use Modules\Accounting\Entities\WarehouseLocation;
+use Modules\Accounting\Services\StockLedgerService;
 use Modules\Accounting\Services\StockLevelService;
 use Modules\Accounting\Services\WarehouseLayoutService;
 use Modules\Items\Entities\Product;
@@ -30,14 +31,20 @@ final class InventoryLines
 
     /**
      * سطور اصناف مسطّحة (تحويل، تسوية، جرد): لون المقطع تحت مجموعة سعره (التصنيف × اللون)،
-     * ومعه سطر كيلو المجموعة (group_row = true) ان وُجد.
+     * ومعه سطر كيلو المجموعة (group_row = true) ان وُجد. group_piece = true للون يتحرك بالعدد بلا
+     * كلفة (StockLedgerService::groupPieces)، فلا تُكتب له كلفة وحدة.
      *
      * @param  array<int, array<string, mixed>>  $lines
      * @return list<array<string, mixed>>
      */
     public static function byPriceGroup(array $lines): array
     {
-        return self::tag($lines, ItemLineGroups::byPriceGroup($lines), true);
+        $pieces = app(StockLedgerService::class)->groupPieces(array_column($lines, 'product_id'));
+
+        return array_map(
+            fn (array $line) => [...$line, 'group_piece' => isset($pieces[(int) ($line['product_id'] ?? 0)])],
+            self::tag($lines, ItemLineGroups::byPriceGroup($lines), true),
+        );
     }
 
     /**

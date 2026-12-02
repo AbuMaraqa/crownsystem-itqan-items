@@ -12,10 +12,11 @@ import { route } from '@/lib/route';
 import { cellInput, iconButton, numberInput } from '../../parts/items-grid/classes';
 import { getJson, warehouseContext } from '../parts/api';
 import DocumentAlert from '../parts/DocumentAlert.vue';
-import { keyedSync, REQUEST_LIMIT } from '../parts/keyedSync';
+import { keyedSync } from '../parts/keyedSync';
 import LinesTable from '../parts/LinesTable.vue';
 import SearchPicker from '../parts/SearchPicker.vue';
 import { groupIdOf, groupIds, groupRowOf, num, qty, qtyOrDash, type Option, type WarehouseContext } from '../parts/types';
+import { usePickedLoads } from '../parts/usePickedLoads';
 import { useWarehouseLevels } from '../parts/useWarehouseLevels';
 import type { TransferForm, TransferLine } from './types';
 
@@ -232,22 +233,23 @@ watch(
 onBeforeUnmount(() => sync.cancel());
 
 /** Picked items still loading; saving waits for them too. */
-const adding = new Set<Promise<void>>();
+const loads = usePickedLoads();
 
 /** Why the last save was stopped: kg that should follow the pieces but could not be refreshed. */
 const unsynced = ref<string[]>([]);
 
-/** Before saving or posting: waits for every kg still being filled in; false when one could not be. */
+/** Before saving or posting: waits for what is still loading; false when a kg or a picked item could not be loaded. */
 async function flush(): Promise<boolean> {
+    const mark = loads.mark();
     let failed: number[];
 
     do {
-        await Promise.all(adding);
+        await loads.settle();
         // A change made just now reaches the watcher first.
         await nextTick();
         failed = await sync.flush();
         await nextTick();
-    } while (adding.size || sync.busy());
+    } while (loads.busy() || sync.busy());
 
     // Nothing stale is sent for a typed kg, within one warehouse (kg rows are left out), or for a group
     // without a kg row (the server asks for it), unless the user has just asked for that row.
@@ -262,10 +264,21 @@ async function flush(): Promise<boolean> {
     // A row asked for that never came is not asked for again by itself.
     blocking.filter((id) => !groupRowOf(props.form.items, id)).forEach((id) => picked.delete(id));
 
-    return blocking.length === 0;
+    return blocking.length === 0 && !loads.failedSince(mark);
 }
 
 defineExpose({ flush });
+
+const alerts = computed(() => [...unsynced.value, ...loads.messages.value]);
+
+function dismissAlerts(): void {
+    unsynced.value = [];
+    loads.dismiss();
+}
+
+function onEnter(term: string, work: Promise<void>): void {
+    loads.load(`search:${term}`, term, () => work);
+}
 
 /** A price group added by hand (e.g. «بلا لون», kg only): its row with the calculated weight of its colours, if any. */
 function addGroup(groupId: number): void {
@@ -276,22 +289,14 @@ function addGroup(groupId: number): void {
 }
 
 function addProduct(option: Option): void {
-    const work = loadProduct(option).finally(() => adding.delete(work));
+    loads.load(`product:${option.value}`, option.label, async (signal) => {
+        const line = await getJson<TransferLine | null>(route('accounting.inventory.transfers.line', { product_id: option.value }), signal);
 
-    adding.add(work);
-}
-
-async function loadProduct(option: Option): Promise<void> {
-    try {
-        const line = await getJson<TransferLine | null>(route('accounting.inventory.transfers.line', { product_id: option.value }), AbortSignal.timeout(REQUEST_LIMIT));
-
-        if (!line) return;
+        if (!line) throw new Error('No such item');
 
         props.form.items.push(line);
         refreshFrom();
-    } catch {
-        // Nothing added; the user can try again.
-    }
+    });
 }
 
 /** Removing a group's kg row keeps its colours; the header's + adds it again. */
@@ -333,7 +338,7 @@ const sum = (lines: TransferLine[], pick: (line: TransferLine) => number): numbe
 
 <template>
     <div class="grid gap-4">
-        <DocumentAlert :messages="unsynced" />
+        <DocumentAlert :messages="alerts" @dismiss="dismissAlerts" />
 
         <Card>
             <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -358,13 +363,14 @@ const sum = (lines: TransferLine[], pick: (line: TransferLine) => number): numbe
                 <h2 class="text-base font-semibold text-gray-900 dark:text-white">{{ t('Items') }}</h2>
                 <div v-if="!readonly" class="flex flex-1 flex-wrap items-end justify-end gap-2">
                     <div class="w-full max-w-md">
-                        <SearchPicker :url="route('accounting.inventory.transfers.products')" :placeholder="t('Search item by name or scan barcode')" scanner @pick="addProduct" />
+                        <SearchPicker :url="route('accounting.inventory.transfers.products')" :placeholder="t('Search item by name or scan barcode')" scanner @enter="onEnter" @pick="addProduct" />
                     </div>
                     <div v-if="canPickGroups" class="w-64">
                         <SearchPicker
                             :url="route('accounting.inventory.transfers.price-groups')"
                             :placeholder="t('Add a price group (kg)...')"
                             :disabled="sameWarehouse"
+                            @enter="onEnter"
                             @pick="(option) => addGroup(Number(option.value))"
                         />
                     </div>
