@@ -323,16 +323,19 @@ class ProductionOrderController extends Controller
         return response()->json(['value' => $id, 'label' => $data['name']]);
     }
 
+    /**
+     * البدء والترحيل من صفحة الأمر يحفظان النموذج اولاً لصاحب صلاحية التعديل فقط (من غيره يُنفَّذ
+     * الاجراء على المحفوظ)، والحفظ والاجراء في معاملة واحدة.
+     */
     private function transition(int $id, string $method, string $message): RedirectResponse
     {
         $order = $this->find($id);
+        $data = $order->canBeEdited() && request()->has('order_date') && request()->user()?->can('Production Order Update')
+            ? app(ProductionOrderRequest::class)->validated()
+            : null;
 
         try {
-            if ($order->canBeEdited() && request()->has('order_date')) {
-                $order = $this->service->update($order, app(ProductionOrderRequest::class)->validated());
-            }
-
-            $this->service->{$method}($order);
+            $this->service->saveThen($order, $data, fn (ProductionOrder $order) => $this->service->{$method}($order));
         } catch (DomainException $exception) {
             return back()->with('error', $exception->getMessage());
         }

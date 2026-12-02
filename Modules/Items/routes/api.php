@@ -72,7 +72,8 @@ Route::prefix('v1')->as('api.v1.')->group(function () {
                 Route::get('/', 'index')->name('index');
                 Route::get('/{order}', 'show')->name('show');
                 Route::post('/', 'store')->name('store');
-                Route::patch('/{order}/status', 'updateOrderStatus')->name('updateOrderStatus');
+                // تغيير حالة الطلب للموظفين فقط؛ الزبون لا يغيّر الحالة (ولا حتى لطلبه).
+                Route::patch('/{order}/status', 'updateOrderStatus')->name('updateOrderStatus')->can('Order Update');
             });
 
             Route::controller(SyncController::class)->prefix('sync')->as('sync.')->group(function () {

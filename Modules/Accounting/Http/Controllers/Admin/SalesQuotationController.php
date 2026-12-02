@@ -204,12 +204,15 @@ class SalesQuotationController extends Controller
     }
 
     /**
-     * طلبية بيع من العرض. من صفحة العرض تُرسل البيانات فتُحفظ اولاً؛ من القائمة يُحوَّل كما هو.
+     * طلبية بيع من العرض. من صفحة العرض تُرسل البيانات فتُحفظ اولاً لصاحب صلاحية تعديل العرض فقط؛
+     * من غيره او من القائمة يُحوَّل كما هو محفوظ.
      */
     public function convert(int $salesQuotation): RedirectResponse
     {
         $quotation = $this->find($salesQuotation);
-        $data = request()->has('client_id') ? $this->data(app(SalesQuotationRequest::class)) : null;
+        $data = request()->has('client_id') && request()->user()?->can('Sales Quotation Update')
+            ? $this->data(app(SalesQuotationRequest::class))
+            : null;
 
         try {
             $order = $this->service->convertToSalesOrder($quotation, $data);

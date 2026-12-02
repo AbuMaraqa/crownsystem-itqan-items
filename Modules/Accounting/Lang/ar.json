@@ -1829,7 +1829,7 @@
     "Add at least one produced item before posting.": "أضف صنفًا منتجًا واحدًا على الأقل قبل الترحيل.",
     "Reopening of": "إعادة فتح",
     "Every produced item must be chosen from the items list.": "يجب اختيار كل صنف منتج من قائمة الأصناف.",
-    "Enter the quantity of the produced item \":item\" before posting.": "أدخل كمية الصنف المنتج \":item\" قبل الترحيل.",
+    "Enter the quantity or weight of the produced item \":item\" before posting.": "أدخل كمية الصنف المنتج \":item\" أو وزنه قبل الترحيل.",
     "The stock value of the produced items does not match the production cost; nothing was posted.": "قيمة الأصناف المنتجة في المخزون لا تطابق تكلفة الإنتاج، ولم يُرحَّل شيء.",
     "Enter the weight of \":item\".": "أدخل وزن \":item\".",
     "No produced items added yet.": "لم تُضف أصناف منتجة بعد.",

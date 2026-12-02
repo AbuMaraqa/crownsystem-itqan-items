@@ -95,6 +95,26 @@ class ProductionOrderService
         });
     }
 
+    /**
+     * يحفظ تعديلات النموذج (ما دام الأمر مفتوحاً وأُرسلت) ثم ينفذ الاجراء عليه (بدء/ترحيل)، في
+     * معاملة واحدة: رفض الاجراء لا يُبقي الحفظ نصف منجز. كـ SalesOrderService::saveThen.
+     *
+     * @template T
+     *
+     * @param  callable(ProductionOrder): T  $action
+     * @return T
+     */
+    public function saveThen(ProductionOrder $order, ?array $data, callable $action): mixed
+    {
+        return DB::transaction(function () use ($order, $data, $action) {
+            if ($data !== null && $order->canBeEdited()) {
+                $order = $this->update($order, $data);
+            }
+
+            return $action($order);
+        });
+    }
+
     public function delete(ProductionOrder $order): void
     {
         if (! $order->canBeDeleted()) {
@@ -165,11 +185,14 @@ class ProductionOrderService
                 throw new DomainException(__('Add at least one produced item before posting.'));
             }
 
-            // صنف منتج بكمية صفر يأخذ نصيباً من التكلفة ولا يدخل المخزن؛ المسودة تُحفظ به، والترحيل لا.
-            $empty = $order->outputs->first(fn ($line) => (float) $line->quantity <= 0);
+            // صنف منتج لا يدخل المخزن منه شيء بقيمة (كمية صفر، وصنف الوزن بلا وزن) يأخذ نصيباً من
+            // التكلفة ولا يستلمه احد؛ المسودة تُحفظ به، والترحيل لا. صنف الوزن بوزنه وكمية صفر يُرحَّل.
+            // القاعدة نفسها التي يستلم بها الترحيل (stockRows).
+            $empty = $order->outputs->first(fn ($line) => $line->product
+                && ! collect($this->stockRows($line->product, (float) $line->quantity, (float) $line->weight))->contains('valued', true));
 
             if ($empty) {
-                throw new DomainException(__('Enter the quantity of the produced item ":item" before posting.', ['item' => $empty->product?->name ?? $empty->description]));
+                throw new DomainException(__('Enter the quantity or weight of the produced item ":item" before posting.', ['item' => $empty->product?->name ?? $empty->description]));
             }
 
             app(StockAlertService::class)->batch(fn () => $this->postStock($order));

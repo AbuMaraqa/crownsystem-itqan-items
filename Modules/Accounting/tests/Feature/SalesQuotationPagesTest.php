@@ -317,6 +317,32 @@ class SalesQuotationPagesTest extends TestCase
         $this->get(route('accounting.sales-quotations.index'))->assertForbidden();
     }
 
+    /**
+     * التحويل من صفحة العرض يرسل النموذج: يُحفظ اولاً لصاحب «Sales Quotation Update» فقط، ومن غيره
+     * يُحوَّل العرض كما هو محفوظ.
+     */
+    public function test_convert_saves_the_sent_form_only_with_the_update_permission(): void
+    {
+        $quotation = $this->storedQuotation();
+        $other = $this->storedQuotation();
+        $edited = fn (SalesQuotation $record): array => $this->data(
+            $this->get(route('accounting.sales-quotations.edit', $record->id))->viewData('page')['props']['quotation']['items'],
+            ['notes' => 'ملاحظة معدلة'],
+        );
+        $editedQuotation = $edited($quotation);
+        $editedOther = $edited($other);
+
+        $this->signIn(array_values(array_diff(self::PERMISSIONS, ['Sales Quotation Update'])));
+        $this->post(route('accounting.sales-quotations.convert', $quotation->id), $editedQuotation)->assertSessionHas('success');
+        $this->assertSame('ملاحظة العرض', $quotation->refresh()->notes);
+        $this->assertNotNull(SalesOrder::query()->where('sales_quotation_id', $quotation->id)->first());
+
+        $this->signIn();
+        $this->post(route('accounting.sales-quotations.convert', $other->id), $editedOther)->assertSessionHas('success');
+        $this->assertSame('ملاحظة معدلة', $other->refresh()->notes);
+        $this->assertNotNull(SalesOrder::query()->where('sales_quotation_id', $other->id)->first());
+    }
+
     /* ---------- سطر مجموعة السعر (المرحلة 2): «الوبين — أبيض» وقطعه ألوان مقاطعه ---------- */
 
     public function test_a_price_group_line_saves_with_its_colour_pieces_and_reopens(): void

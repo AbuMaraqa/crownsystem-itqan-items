@@ -22,6 +22,7 @@ use Modules\Accounting\Enums\AccountingPeriodStatus;
 use Modules\Accounting\Enums\ProductionOrderStatus;
 use Modules\Accounting\Enums\SalesOrderStatus;
 use Modules\Accounting\Enums\StockMovementType;
+use Modules\Accounting\Services\InventoryAccounts;
 use Modules\Accounting\Services\StockLedgerService;
 use Modules\Accounting\tests\Unit\ConsolidatedTestFactory;
 use Modules\Core\Entities\User;
@@ -313,7 +314,7 @@ class ProductionOrderPagesTest extends TestCase
 
         $empty = $order->outputs->firstWhere('product_id', $other->id);
         $this->post(route('accounting.production-orders.complete', $order))
-            ->assertSessionHas('error', __('Enter the quantity of the produced item ":item" before posting.', ['item' => $empty->product?->name ?? $empty->description]));
+            ->assertSessionHas('error', __('Enter the quantity or weight of the produced item ":item" before posting.', ['item' => $empty->product?->name ?? $empty->description]));
 
         $order->refresh();
         $this->assertSame(ProductionOrderStatus::DRAFT, $order->status);
@@ -331,6 +332,44 @@ class ProductionOrderPagesTest extends TestCase
         $this->assertNotNull($order->journal_entry_id);
         $this->assertSame(1.0, $this->onHand($other));
         $this->assertSame(182.0, round((float) StockMovement::query()->where('type', StockMovementType::PRODUCTION_IN->value)->sum('total_cost'), 4));
+    }
+
+    /**
+     * صنف الوزن يُنتَج بوزنه وكميته صفر: صنف مخزَّن بالكغم يدخل كيلوه، ولون مقطع في مجموعة سعر
+     * يدخل كيلوه على مجموعته بلا قطع؛ والتكلفة (182) تتوزع بالوزن 25 : 15 وقيد المخزون يساويها.
+     */
+    public function test_a_weight_output_with_a_weight_and_no_quantity_is_posted(): void
+    {
+        $this->signIn();
+        $salesOrder = $this->salesOrder();
+        $rubber = ConsolidatedTestFactory::product('weight');
+        [$group, $colour] = $this->priceGroup();
+        $this->assertTrue(app(StockLedgerService::class)->storesByWeight($rubber));
+
+        $outputs = [['product_id' => $rubber->id, 'quantity' => 0, 'weight' => 25], ['product_id' => $colour->id, 'quantity' => 0, 'weight' => 15]];
+        $this->post(route('accounting.production-orders.store'), $this->payload($salesOrder, ['outputs' => $outputs]))->assertRedirect();
+
+        $order = ProductionOrder::query()->firstOrFail();
+        $this->stock(Product::query()->findOrFail($salesOrder->items()->value('product_id')), 4, 8);
+
+        $this->assertActionDone($this->post(route('accounting.production-orders.complete', $order)));
+        $order->refresh();
+
+        $this->assertSame(ProductionOrderStatus::COMPLETED, $order->status);
+        $this->assertSame(25.0, $this->onHand($rubber));
+        $this->assertSame(15.0, app(StockLedgerService::class)->groupOnHand($group->id));
+        $this->assertSame(0.0, $this->onHand($colour), 'No pieces are received with quantity 0.');
+
+        $received = round((float) StockMovement::query()->where('type', StockMovementType::PRODUCTION_IN->value)->sum('total_cost'), 4);
+        $this->assertSame(182.0, $received);
+        $this->assertSame([113.75, 68.25], $order->outputs->sortBy('sort_order')->map(fn ($line) => (float) $line->total_cost)->values()->all());
+
+        // الدفتر: 182 دخل - 32 مواد خرجت = 150، وهو صافي حساب المخزون في القيد.
+        $ledgerNet = round((float) StockMovement::query()->where('sourceable_type', $order->getMorphClass())->where('sourceable_id', $order->id)->sum('total_cost'), 4);
+        $inventory = $order->journalEntry->lines()->where('account_id', app(InventoryAccounts::class)->warehouseAccountId($this->warehouse->refresh()))->get();
+        $this->assertSame(150.0, $ledgerNet);
+        $this->assertSame($ledgerNet, round((float) $inventory->sum('debit') - (float) $inventory->sum('credit'), 4));
+        $this->assertSame(182.0, (float) $order->total_cost);
     }
 
     /**
@@ -556,5 +595,70 @@ class ProductionOrderPagesTest extends TestCase
         $this->signIn(['Start']);
         $this->post(route('accounting.production-orders.start', $order))->assertSessionHas('success');
         $this->assertSame(ProductionOrderStatus::IN_PROGRESS, $order->refresh()->status);
+    }
+
+    /**
+     * أمر محفوظ (اصناف 32 + أجر 150 = 182) ومادته في المخزن، ونموذج معدّل (أجر مقطوع 50) يُرسل مع الاجراء.
+     *
+     * @return array{0: ProductionOrder, 1: array<string, mixed>}
+     */
+    private function savedOrderAndEditedForm(bool $withStock = true): array
+    {
+        $salesOrder = $this->salesOrder();
+        $this->signIn();
+        $this->post(route('accounting.production-orders.store'), $this->payload($salesOrder))->assertRedirect();
+        $order = ProductionOrder::query()->firstOrFail();
+        $this->assertSame(182.0, (float) $order->total_cost);
+
+        if ($withStock) {
+            $this->stock(Product::query()->findOrFail($salesOrder->items()->value('product_id')), 4, 8);
+        }
+
+        return [$order, $this->payload($salesOrder, [
+            'labor' => [['worker_name' => 'عامل', 'description' => 'تركيب', 'rate_basis' => 'fixed', 'quantity' => 9, 'rate' => 50]],
+        ])];
+    }
+
+    public function test_start_and_complete_without_the_update_permission_ignore_the_sent_form(): void
+    {
+        [$order, $edited] = $this->savedOrderAndEditedForm();
+
+        $this->signIn(['Start']);
+        $this->assertActionDone($this->post(route('accounting.production-orders.start', $order), $edited));
+        $order->refresh();
+        $this->assertSame(ProductionOrderStatus::IN_PROGRESS, $order->status);
+        $this->assertSame(182.0, (float) $order->total_cost);
+
+        $this->signIn(['Complete']);
+        $this->assertActionDone($this->post(route('accounting.production-orders.complete', $order), $edited));
+        $order->refresh();
+        $this->assertSame(ProductionOrderStatus::COMPLETED, $order->status);
+        $this->assertSame(182.0, (float) $order->total_cost, 'The form is not saved without Production Order Update.');
+        $this->assertSame(['تجميع'], $order->labor()->pluck('description')->all());
+    }
+
+    public function test_complete_with_the_update_permission_saves_the_sent_form_first(): void
+    {
+        [$order, $edited] = $this->savedOrderAndEditedForm();
+
+        $this->signIn(['Complete', 'Update']);
+        $this->assertActionDone($this->post(route('accounting.production-orders.complete', $order), $edited));
+        $order->refresh();
+        $this->assertSame(ProductionOrderStatus::COMPLETED, $order->status);
+        $this->assertSame(82.0, (float) $order->total_cost, 'Saved form: 32 + lump-sum 50.');
+        $this->assertSame(['تركيب'], $order->labor()->pluck('description')->all());
+    }
+
+    public function test_a_refused_complete_does_not_keep_the_saved_form(): void
+    {
+        // بلا رصيد للمادة: الترحيل يُرفض، فيُلغى حفظ النموذج معه.
+        [$order, $edited] = $this->savedOrderAndEditedForm(withStock: false);
+
+        $this->signIn(['Complete', 'Update']);
+        $this->post(route('accounting.production-orders.complete', $order), $edited)->assertSessionHas('error');
+        $order->refresh();
+        $this->assertSame(ProductionOrderStatus::DRAFT, $order->status);
+        $this->assertSame(182.0, (float) $order->total_cost);
+        $this->assertSame(['تجميع'], $order->labor()->pluck('description')->all());
     }
 }
