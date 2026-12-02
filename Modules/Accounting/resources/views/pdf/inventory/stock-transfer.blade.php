@@ -1,5 +1,8 @@
 @php
     $fmt = fn ($value, $decimals = 2) => \Modules\Accounting\Support\Quantity::format($value, $decimals);
+    // سطر كيلو مجموعة السعر بالكيلو وبلا مواقع؛ القيمة لمن يرى قيمة المخزون.
+    // قيمة السطر تُعرف من الطبقات عند الترحيل فقط.
+    $showValue = ($canSeeValue ?? false) && ! $document->isDraft();
     $docTitle = __('Stock Transfer');
     $meta = [
         [__('Reference No'), $document->reference_no],
@@ -26,6 +29,9 @@
                 <th class="num" style="width: 10%;">{{ __('Weight (kg)') }}</th>
                 <th class="num" style="width: 11%;">{{ __('From Location') }}</th>
                 <th class="num" style="width: 11%;">{{ __('To Location') }}</th>
+                @if ($showValue)
+                    <th class="num" style="width: 11%;">{{ __('Value') }}</th>
+                @endif
             </tr>
         </thead>
         <tbody>
@@ -34,10 +40,13 @@
                     <td>{{ $index + 1 }}</td>
                     <td class="ltr">{{ $item->barcode }}</td>
                     <td class="start">{{ $item->description }}</td>
-                    <td class="big">{{ $fmt($item->quantity) }}</td>
+                    <td class="big">{{ $fmt($item->quantity).($item->isPriceGroupLine() ? ' '.__('kg') : '') }}</td>
                     <td class="num">{{ $fmt($item->weight) }}</td>
                     <td class="num pick">{{ $item->fromLocation?->code ?? '—' }}</td>
                     <td class="num pick">{{ $item->toLocation?->code ?? '—' }}</td>
+                    @if ($showValue)
+                        <td class="num">{{ \Modules\Accounting\Support\Number::money($item->total_cost) }}</td>
+                    @endif
                 </tr>
             @endforeach
         </tbody>

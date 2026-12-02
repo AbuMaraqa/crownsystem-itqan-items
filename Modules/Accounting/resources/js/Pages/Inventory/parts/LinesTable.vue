@@ -13,6 +13,10 @@ import type { GroupedLine } from './types';
  * other item. The page gives the cells after "# | Item | Barcode" through slots, once for a line
  * (`cells`, `nested` inside a panel) and once for a main row's totals (`main`). While the document is
  * open, a line whose item reached a stock limit is colored (useStockTones).
+ *
+ * A price group's own kg row (`group_row`) is not listed among its colours: `main` receives it as
+ * `row` (with its index in `lines`) so the page puts the kg cells in the group's header. A group
+ * with a kg row and no colour shows the header only.
  */
 const props = withDefaults(
     defineProps<{
@@ -28,11 +32,18 @@ const props = withDefaults(
 
 const stockTones = useStockTones(() => (props.readonly ? [] : props.lines.map((line) => line.product_id)));
 
+interface Entry {
+    line: Line;
+    index: number;
+}
+
 interface Group {
     key: string;
     main: boolean;
     label: string | null;
-    entries: { line: Line; index: number }[];
+    /** The price group's kg row, shown in the header. */
+    row: Entry | null;
+    entries: Entry[];
 }
 
 /** Groups in order of first appearance; the indexes stay those of `lines` (the form's items). */
@@ -42,8 +53,12 @@ const groups = computed<Group[]>(() => {
     props.lines.forEach((line, index) => {
         const key = line.group_key ? `g:${line.group_key}` : `l:${index}`;
 
-        if (!map.has(key)) map.set(key, { key, main: !!line.group_key, label: line.group_label, entries: [] });
-        map.get(key)!.entries.push({ line, index });
+        if (!map.has(key)) map.set(key, { key, main: !!line.group_key, label: line.group_label, row: null, entries: [] });
+
+        const group = map.get(key)!;
+
+        if (group.main && line.group_row && !group.row) group.row = { line, index };
+        else group.entries.push({ line, index });
     });
 
     return [...map.values()];
@@ -73,9 +88,9 @@ const total = computed(() => props.columns + 3);
                                 <Package class="size-4 shrink-0 text-brand-500" />{{ group.label }}
                             </span>
                         </td>
-                        <slot name="main" :lines="group.entries.map((entry) => entry.line)" />
+                        <slot name="main" :lines="group.entries.map((entry) => entry.line)" :row="group.row" />
                     </tr>
-                    <tr>
+                    <tr v-if="group.entries.length">
                         <td :colspan="total" class="p-0">
                             <div class="border-s-2 border-brand-300 bg-brand-25 px-3 py-3 dark:border-brand-500/40 dark:bg-brand-500/[0.04]">
                                 <div class="mb-2 text-xs font-semibold text-gray-700 dark:text-gray-200">

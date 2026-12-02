@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useForm } from '@inertiajs/vue3';
-import { computed } from 'vue';
+import { computed, useTemplateRef } from 'vue';
 
 import PageHeader from '@/Components/ui/PageHeader.vue';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
@@ -20,12 +20,17 @@ const form = useForm<AdjustmentForm>(props.adjustment);
 
 const typeLabel = computed(() => props.typeOptions.find((option) => option.value === form.type)?.label ?? '');
 
+/** Saving waits for the items still loading. */
+const fields = useTemplateRef<InstanceType<typeof StockAdjustmentFields>>('fields');
+
 const actions = useDocumentActions('adjustments', form, () => null, {
     postQuestion: t('Post this document? The stock will be updated.'),
     postLabel: t('Post'),
     cancelQuestion: '',
     cancelLabel: '',
-});
+}, { before: async () => (await fields.value?.flush()) ?? true });
+
+const { busy } = actions;
 </script>
 
 <template>
@@ -36,7 +41,7 @@ const actions = useDocumentActions('adjustments', form, () => null, {
                 entity="Stock Adjustment"
                 :record="null"
                 savable
-                :processing="form.processing"
+                :processing="form.processing || busy"
                 :post-label="t('Post')"
                 :cancel-label="t('Cancel')"
                 @save="actions.save"
@@ -45,5 +50,5 @@ const actions = useDocumentActions('adjustments', form, () => null, {
         </template>
     </PageHeader>
 
-    <StockAdjustmentFields :form="form" :context="context" :warehouse-options="warehouseOptions" :type-options="typeOptions" :can-see-cost="canSeeCost" :readonly="false" />
+    <StockAdjustmentFields ref="fields" :form="form" :context="context" :warehouse-options="warehouseOptions" :type-options="typeOptions" :can-see-cost="canSeeCost" :readonly="false" />
 </template>

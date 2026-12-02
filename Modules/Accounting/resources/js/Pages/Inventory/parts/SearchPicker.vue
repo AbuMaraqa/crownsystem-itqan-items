@@ -8,6 +8,7 @@ import { t } from '@/lib/i18n';
 import { QrCode, Search } from '@/lib/icons';
 
 import { getJson } from './api';
+import { REQUEST_LIMIT } from './keyedSync';
 import type { Option } from './types';
 
 /**
@@ -29,12 +30,18 @@ const props = withDefaults(
     { scanner: false, disabled: false, searchEmpty: false },
 );
 
-const emit = defineEmits<{ pick: [option: T] }>();
+const emit = defineEmits<{
+    pick: [option: T];
+    /** Enter or a scan: its search and pick; rejects when the search failed, so nothing was picked. */
+    enter: [term: string, work: Promise<void>];
+}>();
 
 const id = useId();
 const term = ref('');
 const open = ref(false);
 const loading = ref(false);
+const failed = ref(false);
+const input = shallowRef<HTMLInputElement | null>(null);
 const results = shallowRef<T[]>([]);
 const group = shallowRef<T | null>(null);
 const back = computed<Option>(() => ({ value: 'back', label: group.value?.label ?? '', kind: 'back' }));
@@ -42,30 +49,41 @@ const highlight = ref(0);
 let timer: ReturnType<typeof setTimeout> | undefined;
 let request: AbortController | undefined;
 
-function load(): Promise<void> {
+/** False when the search failed or a newer one replaced it. */
+function load(): Promise<boolean> {
     request?.abort();
-    request = new AbortController();
+
+    const current = new AbortController();
+    request = current;
+    failed.value = false;
 
     if (term.value.trim() === '' && !props.searchEmpty && !group.value) {
         results.value = [];
 
-        return Promise.resolve();
+        return Promise.resolve(true);
     }
 
     loading.value = true;
+    const deadline = setTimeout(() => current.abort(), REQUEST_LIMIT);
     const separator = props.url.includes('?') ? '&' : '?';
     const inside = group.value ? `&group_id=${group.value.group_id}` : '';
 
-    return getJson<T[]>(`${props.url}${separator}q=${encodeURIComponent(term.value.trim())}${inside}`, request.signal)
+    return getJson<T[]>(`${props.url}${separator}q=${encodeURIComponent(term.value.trim())}${inside}`, current.signal)
         .then((found) => {
             results.value = found;
             // Nothing typed in an opened group: Enter takes nothing until an arrow picks a row.
             highlight.value = group.value && term.value.trim() === '' ? -1 : 0;
+
+            return true;
         })
         .catch(() => {
-            // A newer search replaced this one, or the network failed: the list stays as it is.
+            // A newer search replaced this one, or it failed or took too long: the list stays as it is.
+            failed.value = request === current;
+
+            return false;
         })
         .finally(() => {
+            clearTimeout(deadline);
             loading.value = false;
         });
 }
@@ -123,19 +141,38 @@ let searched = '';
 async function onEnter(): Promise<void> {
     clearTimeout(timer);
 
+    const entered = term.value.trim();
+    const work = take();
+
+    if (entered) emit('enter', entered, work);
+
+    await work.catch(() => {});
+
+    // The next scan replaces the code that failed, unless it is already being typed.
+    const box = input.value;
+
+    if (box && failed.value && term.value.trim() === entered && document.activeElement === box) box.select();
+}
+
+/** Searches what was entered, then picks; rejects when the search failed. */
+async function take(): Promise<void> {
     // Nothing typed in a group, or the list of a code on several items is already shown: Enter takes the highlighted one.
     const asked = (group.value !== null && term.value.trim() === '') || (term.value !== '' && searched === term.value && results.value.length > 0);
 
     if (!asked) {
         const at = highlight.value;
-        await load();
+
+        // The list may be an earlier search's: never pick from it.
+        if (!(await load())) throw new Error('Search failed');
+
         highlight.value = Math.max(0, Math.min(at, results.value.length - 1));
         searched = term.value;
 
         // A scanned item outside the opened group is found too.
         if (group.value && !results.value.length) {
             group.value = null;
-            await load();
+
+            if (!(await load())) throw new Error('Search failed');
         }
 
         if (results.value.filter((option) => option.exact).length > 1) {
@@ -168,6 +205,7 @@ onBeforeUnmount(() => {
             </span>
             <input
                 :id="id"
+                ref="input"
                 :value="term"
                 type="search"
                 autocomplete="off"
@@ -199,7 +237,8 @@ onBeforeUnmount(() => {
                 >
                     <slot name="option" :option="option"><ItemOption :option="option" /></slot>
                 </button>
-                <div v-if="!results.length" class="px-3 py-3 text-sm text-muted">{{ loading ? t('Loading...') : t('No items found') }}</div>
+                <div v-if="failed && !loading" class="px-3 py-3 text-sm text-error-600" role="alert">{{ t('The search failed. Try again.') }}</div>
+                <div v-else-if="!results.length" class="px-3 py-3 text-sm text-muted">{{ loading ? t('Loading...') : t('No items found') }}</div>
             </div>
         </div>
     </Field>

@@ -37,9 +37,11 @@ export async function postJson<T>(url: string, body: unknown, signal?: AbortSign
 }
 
 /**
- * The chosen warehouse's locations, the balance of each item there and where it is kept
- * (`accounting.inventory.<document>.warehouse`).
+ * The chosen warehouse's locations, the balance of each item there and where it is kept, and the
+ * kg of each price group in `groupIds` (`accounting.inventory.<document>.warehouse`).
  */
-export function warehouseContext(prefix: string, warehouseId: number | string | null, productIds: number[]): Promise<WarehouseContext> {
-    return getJson<WarehouseContext>(route(`accounting.inventory.${prefix}.warehouse`, { warehouse_id: warehouseId || undefined, product_ids: productIds }));
+export function warehouseContext(prefix: string, warehouseId: number | string | null, productIds: number[], groupIds: number[] = []): Promise<WarehouseContext> {
+    return getJson<WarehouseContext>(
+        route(`accounting.inventory.${prefix}.warehouse`, { warehouse_id: warehouseId || undefined, product_ids: productIds, group_ids: groupIds.length ? groupIds : undefined }),
+    );
 }
