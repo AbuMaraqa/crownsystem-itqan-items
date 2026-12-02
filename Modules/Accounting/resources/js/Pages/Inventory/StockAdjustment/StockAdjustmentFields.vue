@@ -92,12 +92,17 @@ async function addGroup(groupId: number, label: string | null | undefined): Prom
         const line = await getJson<AdjustmentLine | null>(
             route('accounting.inventory.adjustments.line', { category_finish_id: groupId, type: props.form.type, warehouse_id: props.form.warehouse_id || undefined }),
             signal,
-        );
+        ).catch((error) => {
+            // Another pick of the group brought the row meanwhile: nothing is missing.
+            if (groupRowOf(props.form.items, groupId)) return null;
 
-        if (!line) throw new Error('No such price group');
+            throw error;
+        });
+
+        if (!line && !groupRowOf(props.form.items, groupId)) throw new Error('No such price group');
 
         // A second pick of the same group while the first was loading.
-        if (groupRowOf(props.form.items, groupId)) return;
+        if (!line || groupRowOf(props.form.items, groupId)) return;
 
         const first = props.form.items.findIndex((item) => groupIdOf(item) === groupId);
 
@@ -117,6 +122,11 @@ async function addProduct(option: Option): Promise<void> {
     if (existing) {
         existing[field] = num(existing[field]) + 1;
         loads.clear(`product:${option.value}`);
+
+        // Its group's kg row may have failed the first time.
+        const groupId = groupIdOf(existing);
+
+        if (groupId) await addGroup(groupId, existing.group_label);
 
         return;
     }
@@ -237,7 +247,7 @@ const kgInput = [numberInput, 'w-24 text-center'];
 </script>
 
 <template>
-    <div class="grid gap-4">
+    <div class="flex flex-col gap-4">
         <DocumentAlert :messages="loads.messages.value" @dismiss="loads.dismiss" />
 
         <Card>

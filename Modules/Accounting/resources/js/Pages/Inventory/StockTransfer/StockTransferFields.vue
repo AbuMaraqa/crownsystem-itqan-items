@@ -337,7 +337,7 @@ const sum = (lines: TransferLine[], pick: (line: TransferLine) => number): numbe
 </script>
 
 <template>
-    <div class="grid gap-4">
+    <div class="flex flex-col gap-4">
         <DocumentAlert :messages="alerts" @dismiss="dismissAlerts" />
 
         <Card>
