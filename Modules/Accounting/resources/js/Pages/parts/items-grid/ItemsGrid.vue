@@ -135,7 +135,10 @@ const priceFields = ['discount_rate', 'discount_amount'] as const;
                     </tr>
 
                     <template v-else>
-                        <tr :class="row.category_id ? 'bg-brand-25/60 dark:bg-brand-500/[0.03]' : 'hover:bg-gray-50/60 dark:hover:bg-white/[0.02]'">
+                        <tr
+                            :class="grid.stockTones.rowClass(row.product_id) || (row.category_id ? 'bg-brand-25/60 dark:bg-brand-500/[0.03]' : 'hover:bg-gray-50/60 dark:hover:bg-white/[0.02]')"
+                            :title="grid.stockTones.label(row.product_id)"
+                        >
                             <td class="px-2 py-1.5 text-center text-xs text-muted tabular-nums" :class="row.category_id ? 'border-s-2 border-brand-300 dark:border-brand-500/40' : ''">{{ grid.itemNumber(rowIndex) }}</td>
 
                             <!-- Item: search by name, code or barcode -->

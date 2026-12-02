@@ -5,6 +5,7 @@ namespace Modules\Accounting\Http\Requests\Admin;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Modules\Accounting\Enums\PurchaseOrderDeliveryType;
+use Modules\Accounting\Http\Requests\Admin\Concerns\ValidatesAttachments;
 use Modules\Accounting\Http\Requests\Admin\Concerns\ValidatesItemsGrid;
 
 /**
@@ -13,6 +14,7 @@ use Modules\Accounting\Http\Requests\Admin\Concerns\ValidatesItemsGrid;
  */
 class PurchaseOrderRequest extends FormRequest
 {
+    use ValidatesAttachments;
     use ValidatesItemsGrid;
 
     public function authorize(): bool
@@ -37,12 +39,7 @@ class PurchaseOrderRequest extends FormRequest
             'direct_customer_id' => ['nullable', 'required_if:delivery_type,'.PurchaseOrderDeliveryType::DIRECT->value, 'integer', 'exists:users,id'],
             'direct_sales_order_id' => ['nullable', 'integer', 'exists:'.$prefix.'sales_orders,id'],
             'notes' => ['nullable', 'string'],
-            'attachments' => ['nullable', 'array'],
-            'attachments.*' => ['file', 'image', 'max:10240'],
-            'removed_attachments' => ['nullable', 'array'],
-            'removed_attachments.*' => ['integer'],
-            'attachment_order' => ['nullable', 'array'],
-            'attachment_order.*' => ['integer'],
+            ...$this->attachmentsRules(),
             ...$this->itemsGridRules(),
             'items.*.source_purchase_order_item_id' => ['nullable', 'integer', 'exists:'.$prefix.'purchase_order_items,id'],
         ];
@@ -62,20 +59,21 @@ class PurchaseOrderRequest extends FormRequest
             'direct_customer_id' => __('Ship To Customer'),
             'direct_sales_order_id' => __('For Sales Order'),
             'notes' => __('Notes'),
-            'attachments.*' => __('Attachments'),
+            ...$this->attachmentsAttributes(),
             ...$this->itemsGridAttributes(),
         ];
     }
 
     /**
-     * ما تقرؤه الخدمة: الرأس وسطور الجدول بلا الصفوف الفارغة ورؤوس المجموعات.
+     * ما تقرؤه الخدمة: الرأس وسطور الجدول بلا الصفوف الفارغة ورؤوس المجموعات، وتغييرات المرفقات.
      *
      * @return array<string, mixed>
      */
     public function payload(): array
     {
-        $data = collect($this->validated())->except(['attachments', 'removed_attachments', 'attachment_order'])->all();
+        $data = collect($this->validated())->except(self::ATTACHMENT_KEYS)->all();
         $data['items'] = $this->gridItems();
+        $data['attachments'] = $this->attachmentChanges();
 
         return $data;
     }

@@ -106,6 +106,35 @@ class PurchaseOrderPagesTest extends TestCase
         $this->assertSame(36.0, (float) $order->total_amount);
     }
 
+    /**
+     * كما ترسله الصفحة مع الملفات: النموذج نصاً واحداً (form_json)، والملفات بجانبه (PDF لا صور فقط).
+     */
+    public function test_files_travel_beside_the_form_and_actions_save_them(): void
+    {
+        Storage::fake('accounting');
+        $form = [...$this->header(), 'expected_delivery_date' => '', 'items' => [['product_id' => $this->demoProduct('DEMO-LOCK')->id, 'quantity' => 3, 'unit_price' => 7]]];
+
+        $this->post(route('accounting.purchase-orders.store'), [
+            'form_json' => json_encode($form),
+            'attachments' => [UploadedFile::fake()->create('عرض المورد.pdf', 5, 'application/pdf')],
+        ])->assertSessionHasNoErrors()->assertSessionHas('success');
+
+        $order = PurchaseOrder::query()->latest('id')->firstOrFail();
+        $this->assertSame(21.0, (float) $order->total_amount);
+
+        $this->post(route('accounting.purchase-orders.confirm', $order->id), [
+            'form_json' => json_encode([...$form, 'items' => [['id' => $order->items()->value('id'), ...$form['items'][0]]]]),
+            'attachments' => [UploadedFile::fake()->image('photo.png')],
+        ])->assertSessionHas('success');
+
+        $this->assertSame(PurchaseOrderStatus::CONFIRMED, $order->refresh()->status);
+        $this->get(route('accounting.purchase-orders.edit', $order->id))
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('attachments', 2)
+                ->where('attachments.0.name', 'عرض المورد')
+                ->where('attachments.1.is_image', true));
+    }
+
     public function test_a_new_price_group_line_without_pieces_or_weight_is_refused(): void
     {
         $line = $this->weightLine();

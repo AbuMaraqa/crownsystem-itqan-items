@@ -128,7 +128,7 @@ const sum = (lines: TransferLine[], pick: (line: TransferLine) => number): numbe
                 </div>
             </div>
 
-            <LinesTable :lines="form.items" :columns="columns" :empty="t('Add items using the search box or a barcode scanner.')">
+            <LinesTable :lines="form.items" :readonly="readonly" :columns="columns" :empty="t('Add items using the search box or a barcode scanner.')">
                 <template #head>
                     <th class="w-24 px-2 py-2.5 text-end font-medium">{{ t('In Stock') }}</th>
                     <th class="w-32 px-2 py-2.5 text-center font-medium">{{ t('Quantity') }}</th>

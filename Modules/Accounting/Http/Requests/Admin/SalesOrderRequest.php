@@ -5,6 +5,7 @@ namespace Modules\Accounting\Http\Requests\Admin;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Modules\Accounting\Enums\SalesOrderFulfillmentType;
+use Modules\Accounting\Http\Requests\Admin\Concerns\ValidatesAttachments;
 use Modules\Accounting\Http\Requests\Admin\Concerns\ValidatesItemsGrid;
 use Modules\Accounting\Http\Requests\Admin\Concerns\ValidatesSalesServiceLines;
 
@@ -14,6 +15,7 @@ use Modules\Accounting\Http\Requests\Admin\Concerns\ValidatesSalesServiceLines;
  */
 class SalesOrderRequest extends FormRequest
 {
+    use ValidatesAttachments;
     use ValidatesItemsGrid;
     use ValidatesSalesServiceLines;
 
@@ -47,6 +49,7 @@ class SalesOrderRequest extends FormRequest
             'items.*.sales_quotation_item_id' => ['nullable', 'integer', 'exists:'.$prefix.'sales_quotation_items,id'],
             ...$this->servicesRules('sales_quotation_item_id', 'sales_quotation_items'),
             ...$this->customerMaterialsRules(),
+            ...$this->attachmentsRules(),
         ];
     }
 
@@ -70,6 +73,7 @@ class SalesOrderRequest extends FormRequest
             'notes' => __('Notes'),
             ...$this->itemsGridAttributes(),
             ...$this->servicesAttributes(),
+            ...$this->attachmentsAttributes(),
         ];
     }
 
@@ -81,10 +85,11 @@ class SalesOrderRequest extends FormRequest
     public function formData(): array
     {
         return [
-            ...$this->safe()->except(['items', 'services', 'customer_materials']),
+            ...$this->safe()->except(['items', 'services', 'customer_materials', ...self::ATTACHMENT_KEYS]),
             'items' => $this->gridItems(),
             'services' => $this->serviceLines(),
             'customer_materials' => array_values((array) ($this->validated()['customer_materials'] ?? [])),
+            'attachments' => $this->attachmentChanges(),
         ];
     }
 }

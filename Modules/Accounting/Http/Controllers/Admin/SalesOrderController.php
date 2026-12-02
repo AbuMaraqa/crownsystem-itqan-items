@@ -254,6 +254,7 @@ class SalesOrderController extends Controller
                 'services' => SalesServiceLine::rows($order->items, 'sales_quotation_item_id'),
                 'customer_materials' => SalesServiceLine::materialRows($order->customerMaterials),
             ],
+            'attachments' => $order->attachmentRows(),
             'record' => [
                 'id' => $order->id,
                 'reference_no' => $order->reference_no,
@@ -388,7 +389,7 @@ class SalesOrderController extends Controller
      */
     private function formDataIfSent(): ?array
     {
-        if (! request()->has('client_id') || ! auth()->user()?->can('Sales Order Update')) {
+        if (! request()->hasAny(['client_id', 'form_json']) || ! auth()->user()?->can('Sales Order Update')) {
             return null;
         }
 

@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Modules\Accounting\Entities\Concerns\HasAttachments;
 use Modules\Accounting\Enums\PurchaseInvoiceStatus;
 use Modules\Accounting\Enums\PurchaseOrderDeliveryType;
 use Modules\Accounting\Enums\PurchaseOrderStatus;
@@ -17,13 +18,12 @@ use Modules\Core\Entities\User;
 use Spatie\Activitylog\LogOptions;
 use Spatie\Activitylog\Traits\LogsActivity;
 use Spatie\MediaLibrary\HasMedia;
-use Spatie\MediaLibrary\InteractsWithMedia;
 
 class PurchaseOrder extends Model implements HasMedia
 {
+    use HasAttachments;
     use HasFactory;
     use HasSearchIndex;
-    use InteractsWithMedia;
     use LogsActivity;
     use SoftDeletes;
 
@@ -208,40 +208,5 @@ class PurchaseOrder extends Model implements HasMedia
             : $this->activePurchaseInvoices()->exists();
 
         return ! $hasInvoices;
-    }
-
-    public function registerMediaCollections(): void
-    {
-        $this->addMediaCollection('attachments')
-            ->acceptsMimeTypes(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
-    }
-
-    public function addAttachments($files)
-    {
-        if (! is_array($files)) {
-            $files = [$files];
-        }
-
-        try {
-            foreach ($files as $file) {
-                if (! $file instanceof \Illuminate\Http\UploadedFile) {
-                    continue;
-                }
-
-                $originalName = $file->getClientOriginalName();
-                $extension = $file->getClientOriginalExtension();
-                $fileName = time().'_'.uniqid().'_'.\Illuminate\Support\Str::slug(pathinfo($originalName, PATHINFO_FILENAME)).'.'.$extension;
-
-                $this->addMedia($file)
-                    ->usingFileName($fileName)
-                    ->toMediaCollection('attachments', 'accounting');
-            }
-
-            return true;
-        } catch (\Exception $e) {
-            \Log::error('Error uploading purchase order attachment: '.$e->getMessage());
-
-            return null;
-        }
     }
 }

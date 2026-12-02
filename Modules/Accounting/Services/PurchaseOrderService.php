@@ -3,6 +3,7 @@
 namespace Modules\Accounting\Services;
 
 use DomainException;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Entities\GoodsReceipt;
 use Modules\Accounting\Entities\PurchaseOrder;
@@ -19,7 +20,6 @@ use Modules\Accounting\Support\WeightPieces;
 use Modules\Core\Services\ReferenceNumberService;
 use Modules\Items\Entities\Product;
 use Modules\Items\Support\CategorySearch;
-use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 /**
  * طلبية الشراء: ما يُطلب من المورد وكمياته واوزانه وموعد ومكان استلامه، وسعر اختياري.
@@ -68,15 +68,15 @@ class PurchaseOrderService
 
     /**
      * حفظ شاشة الادخال (لوحة Vue): صنف الوزن الجديد لا يُحفظ بلا اصناف فرعية لها وزن،
-     * ونوع التوريد يثبت بعد اول سند استلام، ثم المرفقات (صور جديدة، محذوفة، وترتيب).
+     * ونوع التوريد يثبت بعد اول سند استلام. المرفقات مع الطلبية في معاملة واحدة.
      *
-     * @param  array<int, \Illuminate\Http\UploadedFile|mixed>  $attachments
-     * @param  array<int, int|string>  $removedAttachments  معرفات وسائط المرفقات المحذوفة
-     * @param  array<int, int|string>  $attachmentOrder  ترتيب المرفقات المحفوظة
+     * @param  array<string, mixed>  $data  الرأس و items و attachments (HasAttachments::syncAttachments)
      */
-    public function save(?PurchaseOrder $order, array $data, array $attachments = [], array $removedAttachments = [], array $attachmentOrder = []): PurchaseOrder
+    public function save(?PurchaseOrder $order, array $data): PurchaseOrder
     {
         ItemsGrid::ensureWeightLines($data['items'] ?? []);
+
+        $attachments = Arr::pull($data, 'attachments', []);
 
         if ($order && $order->goodsReceipts()->exists()) {
             $data = array_replace($data, [
@@ -86,42 +86,12 @@ class PurchaseOrderService
             ]);
         }
 
-        $order = $order ? $this->update($order, $data) : $this->create($data);
+        return DB::transaction(function () use ($order, $data, $attachments): PurchaseOrder {
+            $order = $order ? $this->update($order, $data) : $this->create($data);
+            $order->syncAttachments($attachments);
 
-        $this->syncAttachments($order, $attachments, $removedAttachments, $attachmentOrder);
-
-        return $order;
-    }
-
-    /**
-     * @param  array<int, mixed>  $files
-     * @param  array<int, int|string>  $removed
-     * @param  array<int, int|string>  $sortOrder
-     */
-    public function syncAttachments(PurchaseOrder $order, array $files = [], array $removed = [], array $sortOrder = []): void
-    {
-        if ($removed !== []) {
-            $order->getMedia('attachments')
-                ->filter(fn ($media): bool => in_array((string) $media->id, array_map('strval', $removed), true))
-                ->each->delete();
-        }
-
-        if ($sortOrder !== []) {
-            $ids = $order->getMedia('attachments')->pluck('id')->map(fn ($id): string => (string) $id)->all();
-            $sorted = array_values(array_filter(array_map('strval', $sortOrder), fn (string $id): bool => in_array($id, $ids, true)));
-
-            if ($sorted !== []) {
-                Media::setNewOrder(array_map('intval', $sorted));
-            }
-        }
-
-        $files = array_values(array_filter($files));
-
-        if ($files !== []) {
-            $order->addAttachments($files);
-        }
-
-        $order->unsetRelation('media');
+            return $order;
+        });
     }
 
     /**

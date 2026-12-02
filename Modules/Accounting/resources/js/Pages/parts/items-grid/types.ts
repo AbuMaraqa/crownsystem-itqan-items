@@ -266,7 +266,7 @@ export interface StockInfo {
     label: string | null;
     here: string | null;
     all: string;
-    /** Set when the total is at or below a minimum limit, or out of stock: its color and status label. */
+    /** Set when the total is out of stock, at or below a minimum limit, or at or above the max: its color and status label (LineStockStatus). */
     tone: Tone | null;
     status: string | null;
     unit: string;

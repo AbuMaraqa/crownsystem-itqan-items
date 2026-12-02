@@ -2,6 +2,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch, type Injecti
 
 import { matchesSearch } from '@/lib/searchText';
 
+import { useStockTones } from '../useStockTones';
 import { createGridApi } from './api';
 import type {
     AccessoryPayload,
@@ -1647,6 +1648,12 @@ export function useItemsGrid(rows: Ref<GridRow[]>, configSource: () => GridConfi
 
     watch(() => context().warehouseId, () => void refreshStock());
 
+    /* ---------- the color of a line whose item reached a stock limit ---------- */
+
+    // A closed document is not colored: its lines show what was, the stock is what is now.
+    const open = computed(() => config.value.editable || config.value.pricesEditable || config.value.quantitiesEditable || config.value.actualWeightEditable);
+    const stockTones = useStockTones(() => (open.value ? rows.value.flatMap((row) => [row.product_id, ...(row.pieces ?? []).map((piece) => piece.product_id)]) : []));
+
     /* ---------- item details window (a sub-item's barcode, the stock strip) ---------- */
 
     const detailsProductId = ref<number | null>(null);
@@ -1722,6 +1729,7 @@ export function useItemsGrid(rows: Ref<GridRow[]>, configSource: () => GridConfi
         // stock
         stock,
         noteStockFocus,
+        stockTones,
         // item details
         detailsProductId,
         showDetails,

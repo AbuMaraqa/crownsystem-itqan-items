@@ -8,15 +8,16 @@ import { t } from '@/lib/i18n';
 import { CircleAlert } from '@/lib/icons';
 import { route } from '@/lib/route';
 
+import { noAttachmentChanges, submitWithAttachments } from '../parts/attachments/attachments';
 import type { Option } from '../parts/types';
 import PurchaseOrderFields from './PurchaseOrderFields.vue';
-import type { PurchaseOrderForm, PurchaseOrderOptions } from './types';
+import type { PurchaseOrderForm, PurchaseOrderOptions, PurchaseOrderValues } from './types';
 
 defineOptions({ layout: AdminLayout });
 
 const props = defineProps<
     PurchaseOrderOptions & {
-        order: Omit<PurchaseOrderForm, 'attachments' | 'removed_attachments' | 'attachment_order'>;
+        order: PurchaseOrderValues;
         supplier: Option | null;
         customer: Option | null;
         referenceNo: string;
@@ -25,7 +26,7 @@ const props = defineProps<
     }
 >();
 
-const form = useForm<PurchaseOrderForm>({ ...props.order, attachments: [], removed_attachments: [], attachment_order: [] });
+const form = useForm<PurchaseOrderForm>({ ...props.order, ...noAttachmentChanges() });
 </script>
 
 <template>
@@ -43,7 +44,7 @@ const form = useForm<PurchaseOrderForm>({ ...props.order, attachments: [], remov
         <CircleAlert class="size-5 shrink-0" />{{ t('Your branch is currently closed.') }}
     </div>
 
-    <form @submit.prevent="form.post(route('accounting.purchase-orders.store'))">
+    <form @submit.prevent="submitWithAttachments(form, 'post', route('accounting.purchase-orders.store'))">
         <PurchaseOrderFields :form="form" :options="props" :supplier="supplier" :customer="customer" />
         <FormActions :processing="form.processing" :cancel-href="route('accounting.purchase-orders.index')" :submit-label="t('Save')" />
     </form>

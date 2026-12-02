@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Modules\Accounting\Entities\Concerns\HasAttachments;
 use Modules\Accounting\Enums\PurchaseOrderStatus;
 use Modules\Accounting\Enums\SalesInvoiceStatus;
 use Modules\Accounting\Enums\SalesOrderFulfillmentType;
@@ -17,9 +18,11 @@ use Modules\Core\Entities\Currency;
 use Modules\Core\Entities\User;
 use Spatie\Activitylog\LogOptions;
 use Spatie\Activitylog\Traits\LogsActivity;
+use Spatie\MediaLibrary\HasMedia;
 
-class SalesOrder extends Model
+class SalesOrder extends Model implements HasMedia
 {
+    use HasAttachments;
     use HasFactory;
     use HasSearchIndex;
     use LogsActivity;

@@ -181,6 +181,7 @@ const columns = computed(() => (props.canSeeCost ? 7 : 6));
 
             <LinesTable
                 :lines="form.items"
+                :readonly="readonly"
                 :columns="columns"
                 :empty="t('Everything on this purchase order has been received.')"
                 :row-class="(line) => (num(line.quantity) > 0 ? '' : 'opacity-60')"

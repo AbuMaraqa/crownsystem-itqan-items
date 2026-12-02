@@ -12,21 +12,23 @@ import { can, t } from '@/lib/i18n';
 import { CircleCheck, Layers, Package, Printer, ShoppingCart, Trash2, Truck, X } from '@/lib/icons';
 import { route } from '@/lib/route';
 
+import { type Attachment, noAttachmentChanges, submitWithAttachments } from '../parts/attachments/attachments';
 import SalesOrderFields from './SalesOrderFields.vue';
-import type { SalesOrderForm, SalesOrderOptions, SalesOrderRecord } from './types';
+import type { SalesOrderForm, SalesOrderOptions, SalesOrderRecord, SalesOrderValues } from './types';
 
 defineOptions({ layout: AdminLayout });
 
-const props = defineProps<SalesOrderOptions & { order: SalesOrderForm; record: SalesOrderRecord }>();
+const props = defineProps<SalesOrderOptions & { order: SalesOrderValues; attachments: Attachment[]; record: SalesOrderRecord }>();
 
-const form = useForm<SalesOrderForm>(props.order);
+const blank = (order: SalesOrderValues): SalesOrderForm => ({ ...order, ...noAttachmentChanges() });
+const form = useForm<SalesOrderForm>(blank(props.order));
 
 // After a save the server sends the lines again with their ids: the form starts from them, or the
 // next save would delete and recreate the new lines.
 watch(
     () => props.order,
     (order) => {
-        form.defaults(order);
+        form.defaults(blank(order));
         form.reset();
     },
 );
@@ -39,7 +41,7 @@ const savesFirst = computed(() => editable.value && can('Sales Order Update'));
 function act(name: string): void {
     const url = route(`accounting.sales-orders.${name}`, id.value);
 
-    if (savesFirst.value) form.post(url, { preserveScroll: true });
+    if (savesFirst.value) submitWithAttachments(form, 'post', url);
     else router.post(url, {}, { preserveScroll: true });
 }
 
@@ -156,7 +158,7 @@ const linkClass = 'font-semibold underline underline-offset-2';
         </div>
     </div>
 
-    <form @submit.prevent="form.put(route('accounting.sales-orders.update', id), { preserveScroll: true })">
+    <form @submit.prevent="submitWithAttachments(form, 'put', route('accounting.sales-orders.update', id))">
         <SalesOrderFields
             :form="form"
             :options="props"
@@ -164,6 +166,7 @@ const linkClass = 'font-semibold underline underline-offset-2';
             :status-label="record.status?.label ?? ''"
             :client="record.client"
             :quotation="quotationOption"
+            :attachments="attachments"
             :direct-supplier="record.direct_supplier"
             :margin-hint="record.margin_hint"
             :ready-by="record.ready_by"

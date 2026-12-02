@@ -1,9 +1,13 @@
+import type { AttachmentFields } from '../parts/attachments/attachments';
 import type { GridRow } from '../parts/items-grid/types';
 import type { StatusBadge } from '../parts/statusBadge';
 import type { Option } from '../parts/types';
 
-/** The form PurchaseOrderController sends and PurchaseOrderRequest reads. */
-export interface PurchaseOrderForm {
+/** The form PurchaseOrderRequest reads. */
+export interface PurchaseOrderForm extends PurchaseOrderValues, AttachmentFields {}
+
+/** What PurchaseOrderController sends of it: no attachment changes yet. */
+export interface PurchaseOrderValues {
     client_id: number | null;
     branch_id: number | null;
     warehouse_id: number | null;
@@ -14,10 +18,6 @@ export interface PurchaseOrderForm {
     direct_sales_order_id: number | null;
     notes: string | null;
     items: GridRow[];
-    /** New images; saved ones the user removes or reorders. */
-    attachments: File[];
-    removed_attachments: (number | string)[];
-    attachment_order: (number | string)[];
 }
 
 export interface PurchaseOrderOptions {
