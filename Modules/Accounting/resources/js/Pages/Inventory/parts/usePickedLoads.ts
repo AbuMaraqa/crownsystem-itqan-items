@@ -1,4 +1,4 @@
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, ref, shallowReactive } from 'vue';
 
 import { t } from '@/lib/i18n';
 
@@ -10,16 +10,20 @@ import { REQUEST_LIMIT } from './keyedSync';
  * saving waits for the open ones (`settle`) and stops once when one failed meanwhile (`failedSince`).
  */
 export function usePickedLoads() {
-    const open = new Set<Promise<void>>();
+    const open = shallowReactive(new Set<Promise<void>>());
     const failures = ref(new Map<string, { number: number; message: string }>());
     let last = 0;
 
-    /** `work` adds the thing and throws when it could not; `key` is the thing, so picking it again clears its message. */
+    /**
+     * `work` adds the thing and throws when it could not; `key` is the thing, so picking it again clears its message.
+     * An item picked twice is two pieces: the second one arriving does not clear the first one's failure, only a later pick does.
+     */
     function load(key: string, name: string, work: (signal: AbortSignal) => Promise<void>, limit = REQUEST_LIMIT): Promise<void> {
+        const before = key.startsWith('product:') ? last : Infinity;
         const run: Promise<void> = work(AbortSignal.timeout(limit))
             .then(
                 () => {
-                    failures.value.delete(key);
+                    if ((failures.value.get(key)?.number ?? 0) <= before) failures.value.delete(key);
                 },
                 () => {
                     failures.value.set(key, { number: ++last, message: t('«:item» could not be loaded and was not added. Try again, or save without it.', { item: name }) });

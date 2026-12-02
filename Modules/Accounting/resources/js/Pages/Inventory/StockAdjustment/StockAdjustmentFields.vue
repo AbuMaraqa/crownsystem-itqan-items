@@ -66,6 +66,9 @@ watch(
 
 const loads = usePickedLoads();
 
+/** A line is loaded for the document's type (its number goes in that type's column): no change meanwhile. */
+const typeLocked = computed(() => props.readonly || !!props.saved || loads.busy());
+
 /** Before saving or posting: waits for what is still loading; false when something picked could not be added. */
 async function flush(): Promise<boolean> {
     const mark = loads.mark();
@@ -239,7 +242,7 @@ const kgInput = [numberInput, 'w-24 text-center'];
 
         <Card>
             <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-                <SelectInput v-model="form.type" :label="t('Type')" :options="typeOptions" :disabled="readonly || saved" :error="form.errors.type" />
+                <SelectInput v-model="form.type" :label="t('Type')" :options="typeOptions" :disabled="typeLocked" :error="form.errors.type" />
                 <SelectInput v-model="form.warehouse_id" :label="t('Warehouse')" required :options="warehouseOptions" :placeholder="t('Select a warehouse')" :disabled="readonly" :error="form.errors.warehouse_id" />
                 <TextInput v-model="form.adjustment_date" type="date" :label="t('Date')" required :disabled="readonly" :error="form.errors.adjustment_date" />
                 <TextInput

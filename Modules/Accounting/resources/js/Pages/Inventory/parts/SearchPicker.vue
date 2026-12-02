@@ -37,6 +37,8 @@ const id = useId();
 const term = ref('');
 const open = ref(false);
 const loading = ref(false);
+const failed = ref(false);
+const input = shallowRef<HTMLInputElement | null>(null);
 const results = shallowRef<T[]>([]);
 let timer: ReturnType<typeof setTimeout> | undefined;
 let request: AbortController | undefined;
@@ -47,6 +49,7 @@ function load(): Promise<boolean> {
 
     const current = new AbortController();
     request = current;
+    failed.value = false;
 
     if (term.value.trim() === '' && !props.searchEmpty) {
         results.value = [];
@@ -65,7 +68,9 @@ function load(): Promise<boolean> {
             return true;
         })
         .catch(() => {
-            // A newer search replaced this one, or the network failed: the list stays as it is.
+            // A newer search replaced this one, or it failed or took too long: the list stays as it is.
+            failed.value = request === current;
+
             return false;
         })
         .finally(() => {
@@ -109,6 +114,11 @@ async function onEnter(): Promise<void> {
     if (entered) emit('enter', entered, work);
 
     await work.catch(() => {});
+
+    // The next scan replaces the code that failed, unless it is already being typed.
+    const box = input.value;
+
+    if (box && failed.value && term.value.trim() === entered && document.activeElement === box) box.select();
 }
 
 function close(): void {
@@ -130,6 +140,7 @@ onBeforeUnmount(() => {
             </span>
             <input
                 :id="id"
+                ref="input"
                 :value="term"
                 type="search"
                 autocomplete="off"
@@ -155,7 +166,8 @@ onBeforeUnmount(() => {
                 >
                     <slot name="option" :option="option">{{ option.label }}</slot>
                 </button>
-                <div v-if="!results.length" class="px-3 py-3 text-sm text-muted">{{ loading ? t('Loading...') : t('No items found') }}</div>
+                <div v-if="failed && !loading" class="px-3 py-3 text-sm text-error-600" role="alert">{{ t('The search failed. Try again.') }}</div>
+                <div v-else-if="!results.length" class="px-3 py-3 text-sm text-muted">{{ loading ? t('Loading...') : t('No items found') }}</div>
             </div>
         </div>
     </Field>
