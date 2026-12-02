@@ -7,12 +7,15 @@ import { CircleAlert } from '@/lib/icons';
 /**
  * Why the service refused the last action (InventoryDocumentPages::refused), every reason on its
  * own line: e.g. each item short of stock with what is available and what is required.
+ * `messages` are the page's own reasons, when it stopped the action before it reached the server.
  */
+const props = withDefaults(defineProps<{ messages?: string[] }>(), { messages: () => [] });
+
 const page = usePage();
 const lines = computed(() => {
     const message = (page.props.errors as Record<string, string> | undefined)?.document;
 
-    return message ? message.split('\n').filter(Boolean) : [];
+    return [...props.messages, ...(message ? message.split('\n').filter(Boolean) : [])];
 });
 </script>
 

@@ -7,16 +7,17 @@ import TextInput from '@/Components/form/TextInput.vue';
 import Button from '@/Components/ui/Button.vue';
 import Card from '@/Components/ui/Card.vue';
 import { confirm } from '@/lib/confirm';
-import { t } from '@/lib/i18n';
+import { can, t } from '@/lib/i18n';
 import { Info, List, PlusSmall, Trash2 } from '@/lib/icons';
 import { route } from '@/lib/route';
 
 import { cellInput, iconButton, numberInput } from '../../parts/items-grid/classes';
-import { getJson, warehouseContext } from '../parts/api';
+import { getJson } from '../parts/api';
 import DocumentAlert from '../parts/DocumentAlert.vue';
 import LinesTable from '../parts/LinesTable.vue';
 import SearchPicker from '../parts/SearchPicker.vue';
-import { groupIdOf, groupIds, groupRowOf, num, productIds, qty, type Option, type WarehouseContext } from '../parts/types';
+import { groupIdOf, groupIds, groupRowOf, num, productIds, qty, qtyOrDash, type Option, type WarehouseContext } from '../parts/types';
+import { useWarehouseLevels } from '../parts/useWarehouseLevels';
 import type { AdjustmentForm, AdjustmentLine } from './types';
 
 /**
@@ -41,24 +42,18 @@ const props = defineProps<{
     saved?: boolean;
 }>();
 
-const context = ref<WarehouseContext>(props.context);
-
-watch(
+const { context, refresh, groupKg } = useWarehouseLevels(
+    'adjustments',
     () => props.context,
-    (next) => (context.value = next),
+    () => props.form.warehouse_id,
+    () => props.form.items,
 );
 
 const isCount = computed(() => props.form.type === 'count');
 const isOpening = computed(() => props.form.type === 'opening');
 
 async function refreshLevels(): Promise<void> {
-    if (props.readonly) return;
-
-    try {
-        context.value = await warehouseContext('adjustments', props.form.warehouse_id, productIds(props.form.items), groupIds(props.form.items));
-    } catch {
-        // The figures stay as they are; posting takes the balance at that moment.
-    }
+    if (!props.readonly) await refresh();
 }
 
 watch(
@@ -170,7 +165,7 @@ function removeLine(index: number): void {
 function system(line: AdjustmentLine): number {
     if (props.readonly) return num(line.system_quantity);
 
-    if (line.group_row) return num(context.value.group_levels?.[String(line.category_finish_id)]?.weight ?? line.system_quantity);
+    if (line.group_row) return groupKg(Number(line.category_finish_id), line.system_quantity);
 
     return num((line.product_id ? context.value.levels[line.product_id]?.on_hand : null) ?? line.system_quantity);
 }
@@ -214,6 +209,8 @@ const hint = computed(() =>
           ? t('Enter the quantities on hand when you start using the system, with their unit cost.')
           : t('Positive quantity adds to stock, negative quantity removes from stock (damage, breakage, samples...).'),
 );
+/** adjustments.price-groups needs it; a document can be created without it. */
+const canPickGroups = can('Stock Adjustment View List');
 const kgInput = [numberInput, 'w-24 text-center'];
 </script>
 
@@ -254,12 +251,12 @@ const kgInput = [numberInput, 'w-24 text-center'];
                         <SearchPicker :url="route('accounting.inventory.adjustments.products')" :placeholder="t('Search item by name or scan barcode')" scanner @pick="addProduct" />
                     </div>
                     <template v-if="isCount">
-                        <div class="w-64">
+                        <div v-if="canPickGroups" class="w-64">
                             <SearchPicker :url="route('accounting.inventory.adjustments.price-groups')" :placeholder="t('Load a price group...')" @pick="(option) => loadCountSheet(option.value)" />
                         </div>
                         <Button :loading="loading" :disabled="!form.warehouse_id" @click="loadCountSheet(null)"><List />{{ t('Load Warehouse Items') }}</Button>
                     </template>
-                    <div v-else class="w-64">
+                    <div v-else-if="canPickGroups" class="w-64">
                         <SearchPicker :url="route('accounting.inventory.adjustments.price-groups')" :placeholder="t('Add a price group (kg)...')" @pick="(option) => addGroup(Number(option.value))" />
                     </div>
                 </div>
@@ -346,7 +343,7 @@ const kgInput = [numberInput, 'w-24 text-center'];
                                 :placeholder="row.line.average_cost ? qty(row.line.average_cost) : t('Cost per Kg')"
                                 dir="ltr"
                             />
-                            <div v-else class="tabular-nums" dir="ltr">{{ qty(row.line.unit_cost) }}</div>
+                            <div v-else class="tabular-nums" dir="ltr">{{ qtyOrDash(row.line.unit_cost) }}</div>
                             <div class="text-xs text-muted tabular-nums">
                                 {{ t('Value') }}: <span dir="ltr">{{ groupValue(row.line) === null ? '—' : qty(groupValue(row.line), 2) }}</span>
                             </div>
@@ -410,7 +407,7 @@ const kgInput = [numberInput, 'w-24 text-center'];
                     </td>
                     <td v-if="canSeeCost" class="px-2 py-1">
                         <input v-if="!readonly" v-model="line.unit_cost" type="number" step="any" min="0" :placeholder="t('Average')" :class="[numberInput, 'w-28 text-center']" dir="ltr" />
-                        <div v-else class="text-center tabular-nums" dir="ltr">{{ qty(line.unit_cost) }}</div>
+                        <div v-else class="text-center tabular-nums" dir="ltr">{{ qtyOrDash(line.unit_cost) }}</div>
                     </td>
                     <td class="px-2 text-end">
                         <button v-if="!readonly" type="button" :class="[iconButton, 'hover:bg-error-50 hover:text-error-600 dark:hover:bg-error-500/10']" :aria-label="t('Remove')" :title="t('Remove')" @click="removeLine(index)">

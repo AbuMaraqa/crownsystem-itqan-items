@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useForm } from '@inertiajs/vue3';
+import { useTemplateRef } from 'vue';
 
 import PageHeader from '@/Components/ui/PageHeader.vue';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
@@ -17,12 +18,17 @@ const props = defineProps<TransferPageProps>();
 
 const form = useForm<TransferForm>(props.transfer);
 
+/** Saving waits for the kg the form is still filling in. */
+const fields = useTemplateRef<InstanceType<typeof StockTransferFields>>('fields');
+
 const actions = useDocumentActions('transfers', form, () => null, {
     postQuestion: t('Post this transfer?'),
     postLabel: t('Post Transfer'),
     cancelQuestion: '',
     cancelLabel: '',
-}, transferPayload);
+}, { prepare: transferPayload, before: async () => (await fields.value?.flush()) ?? true });
+
+const { busy } = actions;
 </script>
 
 <template>
@@ -33,7 +39,7 @@ const actions = useDocumentActions('transfers', form, () => null, {
                 entity="Stock Transfer"
                 :record="null"
                 savable
-                :processing="form.processing"
+                :processing="form.processing || busy"
                 :post-label="t('Post Transfer')"
                 :cancel-label="t('Cancel Transfer')"
                 @save="actions.save"
@@ -42,5 +48,5 @@ const actions = useDocumentActions('transfers', form, () => null, {
         </template>
     </PageHeader>
 
-    <StockTransferFields :form="form" :from-context="fromContext" :to-context="toContext" :warehouse-options="warehouseOptions" :can-see-cost="canSeeCost" :readonly="false" />
+    <StockTransferFields ref="fields" :form="form" :from-context="fromContext" :to-context="toContext" :warehouse-options="warehouseOptions" :can-see-cost="canSeeCost" :readonly="false" />
 </template>

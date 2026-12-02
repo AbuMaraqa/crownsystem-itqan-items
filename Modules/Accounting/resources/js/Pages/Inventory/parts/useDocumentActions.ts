@@ -1,4 +1,5 @@
 import { router, type InertiaForm } from '@inertiajs/vue3';
+import { ref } from 'vue';
 
 import { confirm } from '@/lib/confirm';
 import { t } from '@/lib/i18n';
@@ -12,17 +13,40 @@ interface Texts {
     cancelLabel: string;
 }
 
+interface Hooks<T> {
+    /** Shapes what is sent from the form (e.g. the transfer leaves out kg rows within one warehouse). */
+    prepare?: (data: T) => object;
+    /** Waited for before saving or posting; false stops it (the page shows why). */
+    before?: () => Promise<boolean>;
+}
+
 /**
  * The actions of an inventory document page, the same for the four documents: save the draft,
  * post (saving the screen first), cancel a posted document, delete a draft. `prefix` is the
- * route group: `goods-receipts`, `delivery-notes`, `transfers`, `adjustments`. `prepare` shapes
- * what is sent from the form (e.g. the transfer leaves out kg rows within one warehouse).
+ * route group: `goods-receipts`, `delivery-notes`, `transfers`, `adjustments`. `busy` is
+ * true while `hooks.before` is waited for.
  */
-export function useDocumentActions<T extends object>(prefix: string, form: InertiaForm<T>, id: () => number | null, texts: Texts, prepare: (data: T) => object = (data) => data) {
+export function useDocumentActions<T extends object>(prefix: string, form: InertiaForm<T>, id: () => number | null, texts: Texts, hooks: Hooks<T> = {}) {
     const name = (action: string): string => `accounting.inventory.${prefix}.${action}`;
     const options = { preserveScroll: true };
+    const prepare = hooks.prepare ?? ((data: T): object => data);
+    const busy = ref(false);
 
-    function save(): void {
+    async function ready(): Promise<boolean> {
+        if (!hooks.before) return true;
+
+        busy.value = true;
+
+        try {
+            return await hooks.before();
+        } finally {
+            busy.value = false;
+        }
+    }
+
+    async function save(): Promise<void> {
+        if (busy.value || !(await ready())) return;
+
         const recordId = id();
 
         form.transform(prepare);
@@ -32,7 +56,10 @@ export function useDocumentActions<T extends object>(prefix: string, form: Inert
     }
 
     async function post(): Promise<void> {
+        // Before the question, so it is asked about the final figures; again after it, in case something was still loading.
+        if (busy.value || !(await ready())) return;
         if (!(await confirm({ title: texts.postQuestion, confirmLabel: texts.postLabel, tone: 'primary' }))) return;
+        if (!(await ready())) return;
 
         const recordId = id();
 
@@ -56,5 +83,5 @@ export function useDocumentActions<T extends object>(prefix: string, form: Inert
         }
     }
 
-    return { save, post, cancel, remove };
+    return { save, post, cancel, remove, busy };
 }

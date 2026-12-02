@@ -133,6 +133,11 @@ export function num(value: unknown): number {
     return Number.isFinite(parsed) ? parsed : 0;
 }
 
+/** A figure the server may hide (null without Stock Value View): a dash, never 0. */
+export function qtyOrDash(value: unknown, decimals = 4): string {
+    return value === null || value === undefined || value === '' ? '—' : qty(value, decimals);
+}
+
 /** Quantities as the system prints them: up to 4 decimals, no trailing zeros, Latin digits. */
 export function qty(value: unknown, decimals = 4): string {
     const rounded = Math.round(num(value) * 10 ** decimals) / 10 ** decimals;

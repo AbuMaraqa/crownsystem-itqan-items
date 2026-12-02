@@ -1,20 +1,22 @@
 <script setup lang="ts">
 import type { InertiaForm } from '@inertiajs/vue3';
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 import SelectInput from '@/Components/form/SelectInput.vue';
 import TextInput from '@/Components/form/TextInput.vue';
 import Card from '@/Components/ui/Card.vue';
-import { t } from '@/lib/i18n';
+import { can, t } from '@/lib/i18n';
 import { PlusSmall, Trash2 } from '@/lib/icons';
 import { route } from '@/lib/route';
 
 import { cellInput, iconButton, numberInput } from '../../parts/items-grid/classes';
 import { getJson, warehouseContext } from '../parts/api';
 import DocumentAlert from '../parts/DocumentAlert.vue';
+import { keyedSync } from '../parts/keyedSync';
 import LinesTable from '../parts/LinesTable.vue';
 import SearchPicker from '../parts/SearchPicker.vue';
-import { groupIdOf, groupIds, groupRowOf, num, productIds, qty, type Option, type WarehouseContext } from '../parts/types';
+import { groupIdOf, groupIds, groupRowOf, num, qty, qtyOrDash, type Option, type WarehouseContext } from '../parts/types';
+import { useWarehouseLevels } from '../parts/useWarehouseLevels';
 import type { TransferForm, TransferLine } from './types';
 
 /**
@@ -25,7 +27,8 @@ import type { TransferForm, TransferLine } from './types';
  * A price group (category × colour) moves its kg on a row of its own, typed in the group's header.
  * When its colour pieces are added or changed the kg row is added (if the source warehouse holds
  * the group's kg) and filled with the pieces' calculated weight (transfers.line), until the user
- * types the kg: then only the calculated weight is shown beside it. Within one warehouse kg does
+ * types the kg: then only the calculated weight is shown beside it. Saving waits for that work
+ * (`flush`) and stops if a kg that should follow the pieces could not be refreshed. Within one warehouse kg does
  * not move: the kg input is hidden and the rows are not sent (transferPayload).
  */
 const props = defineProps<{
@@ -38,34 +41,127 @@ const props = defineProps<{
     posted?: boolean;
 }>();
 
-const fromContext = ref<WarehouseContext>(props.fromContext);
+const {
+    context: fromContext,
+    refresh: refreshFrom,
+    groupKg: sourceKg,
+} = useWarehouseLevels(
+    'transfers',
+    () => props.fromContext,
+    () => props.form.from_warehouse_id,
+    () => props.form.items,
+);
 const toContext = ref<WarehouseContext>(props.toContext);
 
 watch(
-    () => [props.fromContext, props.toContext] as const,
-    ([from, to]) => {
-        fromContext.value = from;
-        toContext.value = to;
-    },
+    () => props.toContext,
+    (next) => (toContext.value = next),
 );
-
-async function refreshFrom(): Promise<void> {
-    try {
-        fromContext.value = await warehouseContext('transfers', props.form.from_warehouse_id, productIds(props.form.items), groupIds(props.form.items));
-    } catch {
-        // The figures stay as they are; posting checks the stock.
-    }
-}
 
 const sameWarehouse = computed(() => !!props.form.from_warehouse_id && String(props.form.from_warehouse_id) === String(props.form.to_warehouse_id));
 
+/** Price groups whose kg the user typed (or saved weighed): the calculated weight no longer replaces it. */
+const typed = new Set<number>();
+
+/** Price groups added by hand (search or +): kept even when the source holds no kg of them. */
+const picked = new Set<number>();
+
+/** Price groups to look at again for a new source: an untyped row it does not need is dropped. */
+const rechecking = new Set<number>();
+
+type Piece = { product_id: number | null; quantity: number };
+
+const colours = (groupId: number): TransferLine[] => props.form.items.filter((line) => !line.group_row && groupIdOf(line) === groupId);
+const piecesOf = (groupId: number): Piece[] => colours(groupId).map((line) => ({ product_id: line.product_id, quantity: num(line.quantity) }));
+
+/** Saved kg rows with the pieces saved beside them, until known whether their kg was typed (resolveSaved). */
+const unknown = new Map<number, { quantity: number; pieces: Piece[] }>();
+
+/** The group's kg row as transfers.line gives it: the pieces' calculated weight and the kg in the source. */
+function fetchGroupLine(groupId: number, pieces: Piece[], signal: AbortSignal): Promise<TransferLine | null> {
+    return getJson<TransferLine | null>(
+        route('accounting.inventory.transfers.line', { category_finish_id: groupId, from_warehouse_id: props.form.from_warehouse_id || undefined, pieces }),
+        signal,
+    );
+}
+
+const sameKg = (a: unknown, b: unknown): boolean => Math.abs(num(a) - num(b)) < 0.00005;
+
+/** A saved kg equal to the calculated weight of the pieces saved with it was filled in, not typed: it keeps following them. */
+async function resolveSaved(groupId: number, signal: AbortSignal): Promise<void> {
+    const saved = unknown.get(groupId);
+
+    if (!saved) return;
+
+    const line = await fetchGroupLine(groupId, saved.pieces, signal);
+
+    if (signal.aborted) return;
+
+    unknown.delete(groupId);
+
+    if (!line || !sameKg(line.calculated_weight, saved.quantity)) typed.add(groupId);
+}
+
+/**
+ * Brings a group's kg row up to date with its colours: the calculated weight and the source kg,
+ * the kg itself unless typed; adds the row when colours of a group with kg in the source have none.
+ */
+async function syncGroup(groupId: number, signal: AbortSignal): Promise<void> {
+    if (!groupRowOf(props.form.items, groupId) && !colours(groupId).length && !picked.has(groupId)) return;
+
+    await resolveSaved(groupId, signal);
+
+    if (signal.aborted) return;
+
+    const line = await fetchGroupLine(groupId, piecesOf(groupId), signal);
+
+    if (signal.aborted || props.readonly || !line) return;
+
+    const row = groupRowOf(props.form.items, groupId);
+    const needed = picked.has(groupId) || (colours(groupId).length > 0 && num(line.available) > 0);
+    const recheck = rechecking.has(groupId) && !!props.form.from_warehouse_id && !sameWarehouse.value;
+
+    if (recheck) rechecking.delete(groupId);
+
+    if (!row) {
+        if (!needed || sameWarehouse.value) return;
+
+        const first = props.form.items.findIndex((item) => groupIdOf(item) === groupId);
+
+        props.form.items.splice(first === -1 ? props.form.items.length : first, 0, line);
+        await refreshFrom();
+
+        return;
+    }
+
+    if (recheck && !needed && !typed.has(groupId)) {
+        props.form.items.splice(row.index, 1);
+
+        return;
+    }
+
+    row.line.calculated_weight = line.calculated_weight;
+    row.line.available = line.available;
+
+    if (!typed.has(groupId)) row.line.quantity = line.quantity;
+}
+
+const sync = keyedSync(syncGroup);
+
+function syncAll(): void {
+    if (!props.readonly) sync.now(groupIds(props.form.items));
+}
+
 watch(
     () => props.form.from_warehouse_id,
-    async (value, previous) => {
+    (value, previous) => {
         if (props.readonly || String(value ?? '') === String(previous ?? '')) return;
 
-        await refreshFrom();
-        syncGroups(groupIds(props.form.items));
+        // Answers for the old warehouse are dropped before anything else.
+        sync.cancel();
+        groupIds(props.form.items).forEach((id) => rechecking.add(id));
+        refreshFrom();
+        syncAll();
     },
 );
 
@@ -74,87 +170,18 @@ watch(
     async (value, previous) => {
         if (props.readonly || String(value ?? '') === String(previous ?? '')) return;
 
+        // Back to two warehouses: the groups' kg rows are needed again.
+        if (!sameWarehouse.value) syncAll();
+
         try {
-            toContext.value = await warehouseContext('transfers', value, []);
+            const answer = await warehouseContext('transfers', value, []);
+
+            if (props.form.to_warehouse_id === value) toContext.value = answer;
         } catch {
             // The list stays as it is.
         }
-
-        // Back to two warehouses: the groups' kg rows are needed again.
-        if (!sameWarehouse.value) syncGroups(groupIds(props.form.items));
     },
 );
-
-/** Price groups whose kg the user typed: their kg is no longer replaced by the calculated weight. */
-const typed = reactive(new Set<number>());
-
-/** A saved kg row keeps its kg too (it was weighed or accepted). */
-const kgTyped = (row: TransferLine): boolean => !!row.id || typed.has(Number(row.category_finish_id));
-
-const colours = (groupId: number): TransferLine[] => props.form.items.filter((line) => !line.group_row && groupIdOf(line) === groupId);
-
-/** The group's kg row as transfers.line gives it: the calculated weight of the colours on the transfer and the kg in the source. */
-function fetchGroupLine(groupId: number, signal?: AbortSignal): Promise<TransferLine | null> {
-    return getJson<TransferLine | null>(
-        route('accounting.inventory.transfers.line', {
-            category_finish_id: groupId,
-            from_warehouse_id: props.form.from_warehouse_id || undefined,
-            pieces: colours(groupId).map((line) => ({ product_id: line.product_id, quantity: num(line.quantity) })),
-        }),
-        signal,
-    );
-}
-
-function insertGroupRow(groupId: number, line: TransferLine): void {
-    const first = props.form.items.findIndex((item) => groupIdOf(item) === groupId);
-
-    if (first === -1) props.form.items.push(line);
-    else props.form.items.splice(first, 0, line);
-}
-
-const requests = new Map<number, AbortController>();
-
-/**
- * Brings a group's kg row up to date with its colours: the calculated weight and the source kg,
- * the kg itself unless typed; adds the row when colours of a group with kg in the source have none.
- */
-async function syncGroup(groupId: number): Promise<void> {
-    if (props.readonly || (!groupRowOf(props.form.items, groupId) && !colours(groupId).length)) return;
-
-    requests.get(groupId)?.abort();
-    const request = new AbortController();
-    requests.set(groupId, request);
-
-    try {
-        const line = await fetchGroupLine(groupId, request.signal);
-
-        if (!line) return;
-
-        const row = groupRowOf(props.form.items, groupId);
-
-        if (row) {
-            row.line.calculated_weight = line.calculated_weight;
-            row.line.available = line.available;
-
-            if (!kgTyped(row.line)) row.line.quantity = line.quantity;
-
-            return;
-        }
-
-        if (colours(groupId).length && !sameWarehouse.value && num(line.available) > 0) {
-            insertGroupRow(groupId, line);
-            await refreshFrom();
-        }
-    } catch {
-        // Aborted by a newer change, or the network failed: the row stays as it is.
-    } finally {
-        if (requests.get(groupId) === request) requests.delete(groupId);
-    }
-}
-
-function syncGroups(ids: number[]): void {
-    ids.forEach((id) => syncGroup(id));
-}
 
 /** Each group's colours and their pieces, to see which groups changed. */
 const colourPieces = computed(() => {
@@ -169,46 +196,79 @@ const colourPieces = computed(() => {
     return pieces;
 });
 
-let timer: ReturnType<typeof setTimeout> | undefined;
-
 watch(colourPieces, (next, previous) => {
     if (props.readonly) return;
 
-    const changed = [...new Set([...Object.keys(next), ...Object.keys(previous)])].filter((id) => next[Number(id)] !== previous[Number(id)]).map(Number);
-
-    if (!changed.length) return;
-
-    clearTimeout(timer);
-    // Typing a quantity: once it settles.
-    timer = setTimeout(() => syncGroups(changed), 400);
+    sync.schedule([...new Set([...Object.keys(next), ...Object.keys(previous)])].filter((id) => next[Number(id)] !== previous[Number(id)]).map(Number));
 });
 
-onMounted(() => {
-    if (!props.readonly) syncGroups(groupIds(props.form.items));
-});
+// Known before any change: the pieces each saved kg row was saved with.
+if (!props.readonly) {
+    props.form.items.forEach((line) => {
+        const groupId = line.group_row && line.id ? groupIdOf(line) : null;
 
-onBeforeUnmount(() => {
-    clearTimeout(timer);
-    requests.forEach((request) => request.abort());
-});
-
-/** A price group picked by itself (e.g. «بلا لون», kg only): its row with the calculated weight of its colours, if any. */
-async function addGroup(groupId: number): Promise<void> {
-    if (!groupId || groupRowOf(props.form.items, groupId)) return;
-
-    try {
-        const line = await fetchGroupLine(groupId);
-
-        if (!line || groupRowOf(props.form.items, groupId)) return;
-
-        insertGroupRow(groupId, line);
-        await refreshFrom();
-    } catch {
-        // Nothing added; the user can try again.
-    }
+        if (groupId) unknown.set(groupId, { quantity: num(line.quantity), pieces: piecesOf(groupId) });
+    });
 }
 
-async function addProduct(option: Option): Promise<void> {
+onMounted(syncAll);
+
+// After a save the form starts from the server's lines, without their calculated weight.
+watch(() => props.form.items, syncAll);
+
+onBeforeUnmount(() => sync.cancel());
+
+/** Picked items still loading; saving waits for them too. */
+const adding = new Set<Promise<void>>();
+
+/** Why the last save was stopped: kg that should follow the pieces but could not be refreshed. */
+const unsynced = ref<string[]>([]);
+
+/** Before saving or posting: waits for every kg still being filled in; false when one could not be. */
+async function flush(): Promise<boolean> {
+    let failed: number[];
+
+    do {
+        await Promise.all(adding);
+        // A change made just now reaches the watcher first.
+        await nextTick();
+        failed = await sync.flush();
+        await nextTick();
+    } while (adding.size || sync.busy());
+
+    // Nothing stale is sent for a typed kg, within one warehouse (kg rows are left out), or for a group
+    // without a kg row (the server asks for it), unless the user has just asked for that row.
+    const blocking = sameWarehouse.value ? [] : failed.filter((id) => !typed.has(id) && (picked.has(id) || groupRowOf(props.form.items, id)));
+
+    unsynced.value = blocking.map((id) =>
+        t('The kg of :group could not be calculated. Try again, or type the kg.', {
+            group: props.form.items.find((line) => groupIdOf(line) === id)?.group_label ?? t('Price Group'),
+        }),
+    );
+
+    // A row asked for that never came is not asked for again by itself.
+    blocking.filter((id) => !groupRowOf(props.form.items, id)).forEach((id) => picked.delete(id));
+
+    return blocking.length === 0;
+}
+
+defineExpose({ flush });
+
+/** A price group added by hand (e.g. «بلا لون», kg only): its row with the calculated weight of its colours, if any. */
+function addGroup(groupId: number): void {
+    if (!groupId || groupRowOf(props.form.items, groupId)) return;
+
+    picked.add(groupId);
+    sync.now([groupId]);
+}
+
+function addProduct(option: Option): void {
+    const work = loadProduct(option).finally(() => adding.delete(work));
+
+    adding.add(work);
+}
+
+async function loadProduct(option: Option): Promise<void> {
     try {
         const line = await getJson<TransferLine | null>(route('accounting.inventory.transfers.line', { product_id: option.value }));
 
@@ -224,12 +284,21 @@ async function addProduct(option: Option): Promise<void> {
 /** Removing a group's kg row keeps its colours; the header's + adds it again. */
 function removeLine(index: number): void {
     const [line] = props.form.items.splice(index, 1);
+    const groupId = line?.group_row ? groupIdOf(line) : null;
 
-    if (line?.group_row) typed.delete(Number(line.category_finish_id));
+    if (!groupId) return;
+
+    // An answer on its way does not bring the row back.
+    sync.cancel(groupId);
+    [typed, picked, rechecking].forEach((groups) => groups.delete(groupId));
+    unknown.delete(groupId);
 }
 
 function typeKg(row: TransferLine): void {
-    typed.add(Number(row.category_finish_id));
+    const groupId = Number(row.category_finish_id);
+
+    typed.add(groupId);
+    unknown.delete(groupId);
 }
 
 function useCalculated(row: TransferLine): void {
@@ -240,8 +309,10 @@ function useCalculated(row: TransferLine): void {
 const onHand = (line: TransferLine): number => (line.product_id ? num(fromContext.value.levels[line.product_id]?.on_hand) : 0);
 
 /** The group's kg in the source warehouse. */
-const groupKg = (row: TransferLine): number => num(fromContext.value.group_levels?.[String(row.category_finish_id)]?.weight ?? row.available);
+const groupKg = (row: TransferLine): number => sourceKg(Number(row.category_finish_id), row.available);
 
+/** transfers.price-groups answers only those who can write a transfer. */
+const canPickGroups = can('Stock Transfer Create') || can('Stock Transfer Update');
 const showLineCost = computed(() => props.canSeeCost && !!props.posted);
 const columns = computed(() => 5 + (showLineCost.value ? 1 : 0));
 const sum = (lines: TransferLine[], pick: (line: TransferLine) => number): number => lines.reduce((total, line) => total + pick(line), 0);
@@ -249,7 +320,7 @@ const sum = (lines: TransferLine[], pick: (line: TransferLine) => number): numbe
 
 <template>
     <div class="grid gap-4">
-        <DocumentAlert />
+        <DocumentAlert :messages="unsynced" />
 
         <Card>
             <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -276,7 +347,7 @@ const sum = (lines: TransferLine[], pick: (line: TransferLine) => number): numbe
                     <div class="w-full max-w-md">
                         <SearchPicker :url="route('accounting.inventory.transfers.products')" :placeholder="t('Search item by name or scan barcode')" scanner @pick="addProduct" />
                     </div>
-                    <div class="w-64">
+                    <div v-if="canPickGroups" class="w-64">
                         <SearchPicker
                             :url="route('accounting.inventory.transfers.price-groups')"
                             :placeholder="t('Add a price group (kg)...')"
@@ -346,7 +417,7 @@ const sum = (lines: TransferLine[], pick: (line: TransferLine) => number): numbe
                         </td>
                         <td />
                         <td />
-                        <td v-if="showLineCost" class="px-2 py-2 text-end font-semibold text-brand-700 tabular-nums dark:text-brand-300" dir="ltr">{{ qty(row.line.total_cost, 2) }}</td>
+                        <td v-if="showLineCost" class="px-2 py-2 text-end font-semibold text-brand-700 tabular-nums dark:text-brand-300" dir="ltr">{{ qtyOrDash(row.line.total_cost, 2) }}</td>
                         <td class="px-2 text-end">
                             <button
                                 v-if="!readonly"
@@ -413,7 +484,7 @@ const sum = (lines: TransferLine[], pick: (line: TransferLine) => number): numbe
                         </select>
                         <bdi v-else class="font-mono text-xs" dir="ltr">{{ line.to_code ?? '—' }}</bdi>
                     </td>
-                    <td v-if="showLineCost" class="px-2 text-end tabular-nums" dir="ltr">{{ qty(line.total_cost, 2) }}</td>
+                    <td v-if="showLineCost" class="px-2 text-end tabular-nums" dir="ltr">{{ qtyOrDash(line.total_cost, 2) }}</td>
                     <td class="px-2 text-end">
                         <button v-if="!readonly" type="button" :class="[iconButton, 'hover:bg-error-50 hover:text-error-600 dark:hover:bg-error-500/10']" :aria-label="t('Remove')" :title="t('Remove')" @click="removeLine(index)">
                             <Trash2 />

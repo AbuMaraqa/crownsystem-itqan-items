@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useForm } from '@inertiajs/vue3';
-import { computed, watch } from 'vue';
+import { computed, useTemplateRef, watch } from 'vue';
 
 import PageHeader from '@/Components/ui/PageHeader.vue';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
@@ -30,12 +30,17 @@ watch(
 
 const editable = computed(() => props.record.editable);
 
+/** Saving waits for the kg the form is still filling in. */
+const fields = useTemplateRef<InstanceType<typeof StockTransferFields>>('fields');
+
 const actions = useDocumentActions('transfers', form, () => props.record.id, {
     postQuestion: t('Post this transfer?'),
     postLabel: t('Post Transfer'),
     cancelQuestion: t('Cancel this transfer? The stock will be returned.'),
     cancelLabel: t('Cancel Transfer'),
-}, transferPayload);
+}, { prepare: transferPayload, before: async () => (await fields.value?.flush()) ?? true });
+
+const { busy } = actions;
 </script>
 
 <template>
@@ -46,7 +51,7 @@ const actions = useDocumentActions('transfers', form, () => props.record.id, {
                 entity="Stock Transfer"
                 :record="record"
                 :savable="editable"
-                :processing="form.processing"
+                :processing="form.processing || busy"
                 :post-label="t('Post Transfer')"
                 :cancel-label="t('Cancel Transfer')"
                 @save="actions.save"
@@ -60,6 +65,7 @@ const actions = useDocumentActions('transfers', form, () => props.record.id, {
     <DocumentMeta :record="record" :extra="[record.from_warehouse ? `${t('From Warehouse')}: ${record.from_warehouse}` : null, record.to_warehouse ? `${t('To Warehouse')}: ${record.to_warehouse}` : null]" class="mb-4" />
 
     <StockTransferFields
+        ref="fields"
         :form="form"
         :from-context="fromContext"
         :to-context="toContext"
