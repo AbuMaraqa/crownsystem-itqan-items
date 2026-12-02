@@ -2,6 +2,7 @@
 
 namespace Modules\Accounting\Console\Commands;
 
+use DomainException;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Entities\JournalLine;
@@ -30,6 +31,7 @@ class AuditAdjustmentJournals extends Command
     {
         $tolerance = max((float) $this->option('tolerance'), 0.0);
         $rows = [];
+        $failed = [];
         $checked = 0;
 
         DB::beginTransaction();
@@ -39,7 +41,7 @@ class AuditAdjustmentJournals extends Command
                 ->with('warehouse')
                 ->where('status', InventoryDocumentStatus::POSTED->value())
                 ->orderBy('id')
-                ->chunkById(200, function ($adjustments) use (&$rows, &$checked, $tolerance, $accounts) {
+                ->chunkById(200, function ($adjustments) use (&$rows, &$failed, &$checked, $tolerance, $accounts) {
                     foreach ($adjustments as $adjustment) {
                         $checked++;
                         $ledger = round((float) StockMovement::query()
@@ -47,7 +49,15 @@ class AuditAdjustmentJournals extends Command
                             ->where('sourceable_id', $adjustment->id)
                             ->where('type', '!=', StockMovementType::REVERSAL->value)
                             ->sum('total_cost'), 4);
-                        $journal = $this->journalInventoryAmount($adjustment, $accounts);
+
+                        try {
+                            $journal = $this->journalInventoryAmount($adjustment, $accounts);
+                        } catch (DomainException $exception) {
+                            // مخزن حسابه غير مضبوط: يُذكر مستنده ويستمر الفحص.
+                            $failed[] = "{$adjustment->id} {$adjustment->reference_no} ({$adjustment->warehouse?->name}): {$exception->getMessage()}";
+
+                            continue;
+                        }
 
                         if (abs($journal - $ledger) > $tolerance) {
                             $rows[] = [
@@ -67,14 +77,21 @@ class AuditAdjustmentJournals extends Command
             DB::rollBack();
         }
 
-        if ($rows === []) {
+        foreach ($failed as $message) {
+            $this->error('Could not check '.$message);
+        }
+
+        if ($rows === [] && $failed === []) {
             $this->info("Checked {$checked} posted stock adjustments: every journal matches its ledger movements.");
 
             return self::SUCCESS;
         }
 
-        $this->table(['ID', 'Reference', 'Type', 'Date', 'Journal entry', 'Journal inventory', 'Ledger value', 'Difference'], $rows);
-        $this->warn(count($rows)." of {$checked} posted stock adjustments differ. Nothing was posted or changed.");
+        if ($rows !== []) {
+            $this->table(['ID', 'Reference', 'Type', 'Date', 'Journal entry', 'Journal inventory', 'Ledger value', 'Difference'], $rows);
+        }
+
+        $this->warn(count($rows)." of {$checked} posted stock adjustments differ, ".count($failed).' could not be checked. Nothing was posted or changed.');
 
         return self::FAILURE;
     }

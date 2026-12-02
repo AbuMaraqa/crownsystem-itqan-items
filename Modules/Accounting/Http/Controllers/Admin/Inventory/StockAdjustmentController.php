@@ -28,7 +28,6 @@ use Modules\Accounting\Support\InventoryLines;
 use Modules\Accounting\Support\SelectOptions;
 use Modules\Accounting\Support\StatusBadge;
 use Modules\Core\Support\AdminFilter;
-use Modules\Core\Support\RecordInfo;
 use Modules\Items\Entities\Product;
 use Modules\Items\Support\PriceGroupSearch;
 
@@ -123,6 +122,7 @@ class StockAdjustmentController extends Controller
     public function edit(int $stockAdjustment): Response
     {
         $adjustment = $this->adjustments->findForPage($stockAdjustment);
+        $canSeeCost = $this->canSeeCost();
         // سطر كيلو مجموعة السعر: product_id فارغ، والكمية كيلو؛ group_row و group_label من byPriceGroup.
         $lines = InventoryLines::byPriceGroup($adjustment->items->map(fn (StockAdjustmentItem $item) => [
             'id' => $item->id,
@@ -136,7 +136,7 @@ class StockAdjustmentController extends Controller
             'counted_quantity' => $item->counted_quantity !== null ? (float) $item->counted_quantity : null,
             'system_quantity' => $item->system_quantity !== null ? (float) $item->system_quantity : null,
             'weight' => (float) $item->weight,
-            'unit_cost' => (float) $item->unit_cost,
+            'unit_cost' => $canSeeCost ? (float) $item->unit_cost : null,
             'notes' => $item->notes,
         ])->all());
 
@@ -161,7 +161,7 @@ class StockAdjustmentController extends Controller
 
     public function update(StockAdjustmentRequest $request, int $stockAdjustment): RedirectResponse
     {
-        return $this->attempt(fn () => $this->service->update($this->find($stockAdjustment), $request->document()), __('Saved successfully'));
+        return $this->attempt(fn () => $this->service->update($this->find($stockAdjustment), $request->document(), keepCosts: ! $this->canSeeCost()), __('Saved successfully'));
     }
 
     public function post(StockAdjustmentRequest $request, int $stockAdjustment): RedirectResponse
@@ -170,7 +170,7 @@ class StockAdjustmentController extends Controller
 
         return $this->attempt(function () use ($request, $adjustment) {
             if ($adjustment->canBeEdited()) {
-                $adjustment = $this->service->update($adjustment, $request->document());
+                $adjustment = $this->service->update($adjustment, $request->document(), keepCosts: ! $this->canSeeCost());
             }
 
             return $this->service->post($adjustment);
@@ -211,7 +211,7 @@ class StockAdjustmentController extends Controller
 
     public function info(int $stockAdjustment): JsonResponse
     {
-        return response()->json(RecordInfo::of($this->find($stockAdjustment)));
+        return response()->json($this->infoWithoutCost($this->find($stockAdjustment)));
     }
 
     /**
@@ -300,6 +300,14 @@ class StockAdjustmentController extends Controller
         $term = trim($request->string('q')->toString());
 
         return response()->json($term === '' ? [] : SelectOptions::from(PriceGroupSearch::options($term, 10)));
+    }
+
+    /**
+     * من لا يرى قيمة المخزون لا تُرسل اليه كلفة السطر، ولا يغيّر حفظه كلفة سطر موجود.
+     */
+    private function canSeeCost(): bool
+    {
+        return (bool) auth()->user()?->can('Stock Value View');
     }
 
     private function find(int $id): StockAdjustment

@@ -15,6 +15,7 @@ use Modules\Accounting\Support\StatusBadge;
 use Modules\Core\Entities\User;
 use Modules\Core\Support\AdminFilter;
 use Modules\Core\Support\AdminTable;
+use Modules\Core\Support\RecordInfo;
 use Spatie\QueryBuilder\AllowedFilter;
 
 /**
@@ -132,6 +133,28 @@ trait InventoryDocumentPages
             'journal_entry' => $entry ? ['id' => $entry->id, 'number' => $entry->entry_number] : null,
             'total_cost' => auth()->user()?->can('Stock Value View') ? Number::money($document->total_cost) : null,
         ];
+    }
+
+    /**
+     * نافذة «معلومات» لمستند تكلفته من قيمة المخزون: سجل النشاط يخفي total_cost عمّن لا يملك
+     * «Stock Value View».
+     *
+     * @return array<string, mixed>
+     */
+    protected function infoWithoutCost(Model $document): array
+    {
+        $info = RecordInfo::of($document);
+
+        if (auth()->user()?->can('Stock Value View')) {
+            return $info;
+        }
+
+        $info['activities'] = array_map(fn (array $activity) => [
+            ...$activity,
+            'changes' => array_values(array_filter($activity['changes'], fn (array $change) => $change['field'] !== 'total_cost')),
+        ], $info['activities']);
+
+        return $info;
     }
 
     /**
