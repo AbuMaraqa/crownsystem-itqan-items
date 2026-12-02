@@ -25,7 +25,6 @@ use Modules\Accounting\Support\InventoryLines;
 use Modules\Accounting\Support\Number;
 use Modules\Accounting\Support\SelectOptions;
 use Modules\Core\Support\AdminFilter;
-use Modules\Core\Support\RecordInfo;
 use Modules\Items\Support\PriceGroupSearch;
 
 /**
@@ -115,6 +114,7 @@ class StockTransferController extends Controller
     public function edit(int $stockTransfer): Response
     {
         $transfer = $this->transfers->findForPage($stockTransfer);
+        $canSeeCost = (bool) auth()->user()?->can('Stock Value View');
         // سطر كيلو مجموعة السعر: product_id فارغ، والكمية كيلو بلا مواقع؛ group_row و group_label من byPriceGroup.
         $lines = InventoryLines::byPriceGroup($transfer->items->map(fn (StockTransferItem $item) => [
             'id' => $item->id,
@@ -129,7 +129,7 @@ class StockTransferController extends Controller
             'from_code' => $item->fromLocation?->code,
             'to_code' => $item->toLocation?->code,
             'notes' => $item->notes,
-            'total_cost' => Number::money($item->total_cost),
+            'total_cost' => $canSeeCost ? Number::money($item->total_cost) : null,
         ])->all());
 
         return Inertia::render('Accounting/Inventory/StockTransfer/Edit', [
@@ -202,7 +202,7 @@ class StockTransferController extends Controller
 
     public function info(int $stockTransfer): JsonResponse
     {
-        return response()->json(RecordInfo::of($this->find($stockTransfer)));
+        return response()->json($this->infoWithoutCost($this->find($stockTransfer)));
     }
 
     /**

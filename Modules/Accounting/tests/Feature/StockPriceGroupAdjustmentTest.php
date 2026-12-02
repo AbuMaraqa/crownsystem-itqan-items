@@ -4,9 +4,12 @@ namespace Modules\Accounting\tests\Feature;
 
 use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
 use Mcamara\LaravelLocalization\Middleware\LaravelLocalizationRedirectFilter;
 use Mcamara\LaravelLocalization\Middleware\LocaleSessionRedirect;
+use Modules\Accounting\Entities\AccountMapping;
 use Modules\Accounting\Entities\JournalEntry;
 use Modules\Accounting\Entities\StockAdjustment;
 use Modules\Accounting\Entities\StockMovement;
@@ -383,6 +386,123 @@ class StockPriceGroupAdjustmentTest extends TestCase
             ->assertJsonPath('group_levels.'.$white->id.'.value', 500);
     }
 
+    public function test_costs_are_hidden_without_stock_value_view_and_that_users_save_keeps_them(): void
+    {
+        $white = $this->groups['white'];
+        $handle = $this->simpleProduct('مقبض');
+        // المدير: كيلو @5، ومقبض مكرر @3 و @7.
+        $draft = app(StockAdjustmentService::class)->create([
+            'type' => 'opening', 'warehouse_id' => $this->warehouse->id,
+            'items' => [
+                ['category_finish_id' => $white->id, 'quantity' => 100, 'unit_cost' => 5],
+                ['product_id' => $handle->id, 'quantity' => 4, 'unit_cost' => 3],
+                ['product_id' => $handle->id, 'quantity' => 6, 'unit_cost' => 7],
+            ],
+        ]);
+        $clerk = $this->clerk();
+        $this->actingAs($clerk);
+        $this->assertSame([null, null, null], $this->editCosts($draft));
+
+        // برقم السطر: كميات متغيّرة وترتيب معكوس، وكلفة مرسلة لا تُعتمد.
+        [$kg, $cheap, $dear] = $draft->items->all();
+        $this->save($draft, [
+            ['id' => $dear->id, 'product_id' => $handle->id, 'quantity' => 4, 'unit_cost' => null],
+            ['id' => $cheap->id, 'product_id' => $handle->id, 'quantity' => 6, 'unit_cost' => 999],
+            ['id' => $kg->id, 'category_finish_id' => $white->id, 'quantity' => 110, 'unit_cost' => null],
+        ]);
+        $this->assertSame([[4.0, 7.0], [6.0, 3.0], [110.0, 5.0]], $this->storedCosts($draft));
+
+        // بلا ارقام: الكمية تميّز المكرر ولو تغيّر ترتيبه.
+        $this->save($draft, [
+            ['product_id' => $handle->id, 'quantity' => 6],
+            ['product_id' => $handle->id, 'quantity' => 4],
+            ['category_finish_id' => $white->id, 'quantity' => 120],
+        ]);
+        $this->assertSame([[6.0, 3.0], [4.0, 7.0], [120.0, 5.0]], $this->storedCosts($draft));
+
+        // رقم سطر من مستند آخر لا يجلب كلفته.
+        $other = app(StockAdjustmentService::class)->create([
+            'type' => 'opening', 'warehouse_id' => $this->warehouse->id,
+            'items' => [['product_id' => $handle->id, 'quantity' => 4, 'unit_cost' => 50]],
+        ]);
+        $this->save($draft, [
+            ['product_id' => $handle->id, 'quantity' => 6],
+            ['id' => $other->items->sole()->id, 'product_id' => $handle->id, 'quantity' => 4],
+            ['category_finish_id' => $white->id, 'quantity' => 120],
+        ]);
+        $this->assertSame([[6.0, 3.0], [4.0, 7.0], [120.0, 5.0]], $this->storedCosts($draft));
+
+        // الترحيل (يحفظ الشاشة اولاً) يأخذ كلف المدير: 18 + 28 + 600، والصفحة بعده تخفيها.
+        $this->post(route('accounting.inventory.adjustments.post', $draft->id), $this->payload([
+            ['product_id' => $handle->id, 'quantity' => 6],
+            ['product_id' => $handle->id, 'quantity' => 4],
+            ['category_finish_id' => $white->id, 'quantity' => 120],
+        ]))->assertSessionHas('success');
+        $this->assertSame(646.0, (float) $draft->refresh()->total_cost);
+        $this->assertSame([null, null, null], $this->editCosts($draft));
+        $this->assertNotContains('total_cost', $this->infoFields($draft));
+
+        $this->actingAs($this->user);
+        $this->assertSame([3, 7, 5], $this->editCosts($draft));
+        $this->assertContains('total_cost', $this->infoFields($draft));
+    }
+
+    public function test_the_group_average_stored_for_a_blank_cost_is_hidden_and_a_new_line_follows_the_creation_rule(): void
+    {
+        $white = $this->groups['white'];
+        $handle = $this->simpleProduct('مقبض');
+        $this->openGroup($this->warehouse, $white, 100, 5);
+        $this->actingAs($this->clerk());
+        $this->post(route('accounting.inventory.adjustments.store'), $this->payload([['category_finish_id' => $white->id, 'quantity' => 10]]))->assertSessionHas('success');
+        $draft = StockAdjustment::query()->latest('id')->firstOrFail();
+
+        $this->assertSame([[10.0, 5.0]], $this->storedCosts($draft));
+        $this->assertSame([null], $this->editCosts($draft));
+
+        // سطر جديد في التعديل كما في الانشاء: بلا كلفة شراء يُرفض، والمستند كما كان.
+        $this->put(route('accounting.inventory.adjustments.update', $draft->id), $this->payload([
+            ['category_finish_id' => $white->id, 'quantity' => 10],
+            ['product_id' => $handle->id, 'quantity' => 1],
+        ]))->assertSessionHasErrors('document');
+        $this->assertSame([[10.0, 5.0]], $this->storedCosts($draft));
+    }
+
+    public function test_a_user_with_stock_value_view_sees_and_changes_the_costs(): void
+    {
+        $white = $this->groups['white'];
+        $handle = $this->simpleProduct('مقبض');
+        $draft = app(StockAdjustmentService::class)->create([
+            'type' => 'opening', 'warehouse_id' => $this->warehouse->id,
+            'items' => [['category_finish_id' => $white->id, 'quantity' => 100, 'unit_cost' => 5], ['product_id' => $handle->id, 'quantity' => 4, 'unit_cost' => 3]],
+        ]);
+        $this->assertSame([5, 3], $this->editCosts($draft));
+
+        $this->save($draft, [
+            ['id' => $draft->items[0]->id, 'category_finish_id' => $white->id, 'quantity' => 100, 'unit_cost' => 6],
+            ['id' => $draft->items[1]->id, 'product_id' => $handle->id, 'quantity' => 4, 'unit_cost' => 8],
+        ]);
+        $this->assertSame([[100.0, 6.0], [4.0, 8.0]], $this->storedCosts($draft));
+    }
+
+    public function test_the_audit_reports_a_badly_configured_warehouse_and_continues(): void
+    {
+        $broken = $this->makeWarehouse('مخزن بلا حساب', 'WH9');
+        $this->openGroup($broken, $this->groups['white'], 10, 5);
+        $this->openGroup($this->warehouse, $this->groups['white'], 100, 5);
+        [$unreadable, $different] = StockAdjustment::query()->orderBy('id')->get()->all();
+        StockMovement::query()->where('sourceable_id', $different->id)->update(['total_cost' => 450]);
+        // المخزن بلا حساب، وحساب «المخزون» المربوط محذوف: warehouseAccountId يرفض.
+        $broken->refresh()->forceFill(['inventory_account_id' => null])->saveQuietly();
+        $parent = DB::table(config('accounting.table_prefix').'accounts')->where('code', '1140');
+        AccountMapping::query()->updateOrCreate(['source_module' => InventoryAccounts::SOURCE_MODULE, 'source_key' => InventoryAccounts::INVENTORY_KEY], ['account_id' => $parent->value('id')]);
+        $parent->update(['deleted_at' => now()]);
+
+        $this->artisan('accounting:audit-adjustment-gl')
+            ->expectsOutputToContain('Could not check '.$unreadable->id.' '.$unreadable->reference_no)
+            ->expectsOutputToContain($different->reference_no)
+            ->assertExitCode(1);
+    }
+
     public function test_the_audit_command_lists_adjustments_whose_journal_differs_from_the_ledger_and_changes_nothing(): void
     {
         $this->openGroup($this->warehouse, $this->groups['white'], 100, 5, [[$this->groups['whiteW45'], 10]]);
@@ -418,6 +538,68 @@ class StockPriceGroupAdjustmentTest extends TestCase
 
         $this->assertSame(200, $response->getStatusCode());
         $this->assertStringStartsWith('%PDF', ltrim($output.$response->getContent()));
+    }
+
+    private function clerk(): User
+    {
+        $clerk = User::factory()->create();
+        $clerk->givePermissionTo(['Stock Adjustment View List', 'Stock Adjustment Create', 'Stock Adjustment Update', 'Stock Adjustment Post']);
+
+        return $clerk;
+    }
+
+    private function simpleProduct(string $name): Product
+    {
+        $product = new Product(['slug' => 'p-'.Str::random(8), 'sku' => 'S-'.Str::random(6), 'base_price' => 10, 'pricing_type' => 'simple']);
+        $product->save();
+        $product->translateOrNew('ar')->name = $name;
+        $product->save();
+
+        return $product;
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $items
+     * @return array<string, mixed>
+     */
+    private function payload(array $items): array
+    {
+        return ['type' => 'opening', 'warehouse_id' => $this->warehouse->id, 'adjustment_date' => now()->toDateString(), 'items' => $items];
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $items
+     */
+    private function save(StockAdjustment $adjustment, array $items): void
+    {
+        $this->put(route('accounting.inventory.adjustments.update', $adjustment->id), $this->payload($items))->assertSessionHas('success');
+    }
+
+    /**
+     * @return list<array{0: float, 1: float}> [الكمية، كلفة الوحدة] المحفوظة
+     */
+    private function storedCosts(StockAdjustment $adjustment): array
+    {
+        return $adjustment->items()->get()->map(fn ($item) => [(float) $item->quantity, (float) $item->unit_cost])->all();
+    }
+
+    /**
+     * @return list<int|float|null> كلف السطور كما تصل صفحة المستند
+     */
+    private function editCosts(StockAdjustment $adjustment): array
+    {
+        $page = $this->get(route('accounting.inventory.adjustments.edit', $adjustment->id))->assertOk()->inertiaPage();
+
+        return array_column($page['props']['adjustment']['items'], 'unit_cost');
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function infoFields(StockAdjustment $adjustment): array
+    {
+        return collect($this->getJson(route('accounting.inventory.adjustments.info', $adjustment->id))->assertOk()->json('activities'))
+            ->pluck('changes')->flatten(1)->pluck('field')->unique()->values()->all();
     }
 
     /**

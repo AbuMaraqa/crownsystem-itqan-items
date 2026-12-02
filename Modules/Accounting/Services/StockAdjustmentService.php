@@ -53,13 +53,20 @@ class StockAdjustmentService
         });
     }
 
-    public function update(StockAdjustment $adjustment, array $data): StockAdjustment
+    /**
+     * @param  bool  $keepCosts  من لا يرى قيمة المخزون: كل سطر موجود يحتفظ بكلفته المحفوظة ايّاً كان المرسل
+     */
+    public function update(StockAdjustment $adjustment, array $data, bool $keepCosts = false): StockAdjustment
     {
         if (! $adjustment->canBeEdited()) {
             throw new DomainException(__('Only draft documents can be updated.'));
         }
 
-        return DB::transaction(function () use ($adjustment, $data) {
+        return DB::transaction(function () use ($adjustment, $data, $keepCosts) {
+            if ($keepCosts) {
+                $data['items'] = $this->withStoredCosts($adjustment, array_values($data['items'] ?? []));
+            }
+
             $header = $this->normalizeHeader(array_merge($data, ['type' => $adjustment->type->value]));
             $items = $this->normalizeItems($data['items'] ?? [], $header);
             $adjustment->update(array_merge($header, $this->totals($items)));
@@ -398,6 +405,51 @@ class StockAdjustmentService
         }
 
         return $result;
+    }
+
+    /**
+     * كلفة كل سطر موجود من السطر المحفوظ. يُعرف السطر برقمه، والا بصنفه (او مجموعته) وموقعه
+     * وكميته، ثم بصنفه وموقعه، ثم بصنفه وحده؛ وكل سطر محفوظ لسطر واحد، والمطابقة الادق لكل السطور
+     * قبل الاضعف، فلا تتبادل سطور الصنف المكرر كلفها. سطر جديد يبقى كما أُرسل.
+     *
+     * @param  list<array<string, mixed>>  $items
+     * @return list<array<string, mixed>>
+     */
+    private function withStoredCosts(StockAdjustment $adjustment, array $items): array
+    {
+        $stored = $adjustment->items()->get()->keyBy('id')->all();
+        $field = $adjustment->type === StockAdjustmentType::COUNT ? 'counted_quantity' : 'quantity';
+        $sameOwner = fn (array $item, StockAdjustmentItem $line): bool => (int) ($item['product_id'] ?? 0) === (int) $line->product_id
+            && (int) ($item['category_finish_id'] ?? 0) === (int) $line->category_finish_id;
+        $sameLocation = fn (array $item, StockAdjustmentItem $line): bool => (int) ($item['location_id'] ?? 0) === (int) $line->location_id;
+        $sameQuantity = fn (array $item, StockAdjustmentItem $line): bool => abs($this->decimal($item[$field] ?? 0) - (float) $line->{$field}) < 0.00005;
+        $passes = [
+            fn (array $item, StockAdjustmentItem $line): bool => (int) ($item['id'] ?? 0) === (int) $line->id && $sameOwner($item, $line),
+            fn (array $item, StockAdjustmentItem $line): bool => $sameOwner($item, $line) && $sameLocation($item, $line) && $sameQuantity($item, $line),
+            fn (array $item, StockAdjustmentItem $line): bool => $sameOwner($item, $line) && $sameLocation($item, $line),
+            $sameOwner,
+        ];
+        $matched = [];
+
+        foreach ($passes as $matches) {
+            foreach ($items as $index => $item) {
+                if (isset($matched[$index])) {
+                    continue;
+                }
+
+                foreach ($stored as $id => $line) {
+                    if ($matches($item, $line)) {
+                        $items[$index]['unit_cost'] = (float) $line->unit_cost;
+                        $matched[$index] = true;
+                        unset($stored[$id]);
+
+                        break;
+                    }
+                }
+            }
+        }
+
+        return $items;
     }
 
     private function captureSystemQuantities(StockAdjustment $adjustment): void

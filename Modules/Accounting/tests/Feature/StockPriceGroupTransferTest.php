@@ -288,6 +288,42 @@ class StockPriceGroupTransferTest extends TestCase
                 ->where('toContext.group_levels.'.$white->id.'.weight', 16.5));
     }
 
+    public function test_a_posted_transfer_hides_its_line_costs_without_stock_value_view(): void
+    {
+        $white = $this->groups['white'];
+        $handle = new Product(['slug' => 'p-handle', 'sku' => 'S-handle', 'base_price' => 10, 'pricing_type' => 'simple']);
+        $handle->save();
+        $handle->translateOrNew('ar')->name = 'مقبض';
+        $handle->save();
+        $this->openGroup($this->main, $white, 100, 5);
+        app(StockLedgerService::class)->receive([
+            'product_id' => $handle->id, 'warehouse_id' => $this->main->id, 'quantity' => 10, 'unit_cost' => 3,
+            'type' => StockMovementType::OPENING, 'date' => now()->toDateString(),
+        ]);
+        $service = app(StockTransferService::class);
+        $transfer = $service->post($service->create([
+            'from_warehouse_id' => $this->main->id, 'to_warehouse_id' => $this->branch->id,
+            'items' => [['category_finish_id' => $white->id, 'quantity' => 40], ['product_id' => $handle->id, 'quantity' => 2]],
+        ]));
+        $costs = function () use ($transfer): array {
+            $props = $this->get(route('accounting.inventory.transfers.edit', $transfer->id))->assertOk()->inertiaPage()['props'];
+
+            return [...array_column($props['transfer']['items'], 'total_cost'), $props['record']['total_cost']];
+        };
+        $fields = fn (): array => collect($this->getJson(route('accounting.inventory.transfers.info', $transfer->id))->assertOk()->json('activities'))
+            ->pluck('changes')->flatten(1)->pluck('field')->all();
+
+        $this->assertSame([200.0, 6.0, 206.0], array_map('floatval', $costs()));
+        $this->assertContains('total_cost', $fields());
+
+        $clerk = User::factory()->create();
+        $clerk->givePermissionTo('Stock Transfer View List');
+        $this->actingAs($clerk);
+
+        $this->assertSame([null, null, null], $costs());
+        $this->assertNotContains('total_cost', $fields());
+    }
+
     public function test_the_price_group_lookup_needs_create_or_update(): void
     {
         $viewer = User::factory()->create();

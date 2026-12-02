@@ -29,6 +29,8 @@ class StockAdjustmentRequest extends FormRequest
             'reason' => ['nullable', 'string', 'max:255'],
             'notes' => ['nullable', 'string', 'max:5000'],
             'items' => ['array'],
+            // رقم السطر المحفوظ: به تُعرف كلفته حين يحفظ من لا يرى قيمة المخزون.
+            'items.*.id' => ['nullable', 'integer'],
             // سطر صنف، او سطر كيلو مجموعة سعر (التصنيف × اللون) بلا صنف؛ والخدمة ترفض السطر الذي فيه الاثنان.
             'items.*.product_id' => ['nullable', 'integer', 'required_without:items.*.category_finish_id'],
             'items.*.category_finish_id' => ['nullable', 'integer', 'exists:'.config('items.table_prefix').'category_finishes,id'],
@@ -49,6 +51,7 @@ class StockAdjustmentRequest extends FormRequest
 
         // بلا كلفة تأخذ الخدمة متوسط الكلفة (الحقل يظهر لمن يرى قيمة المخزن فقط).
         $data['items'] = array_values(array_map(fn (array $item) => [
+            'id' => $item['id'] ?? null,
             'product_id' => $item['product_id'] ?? null,
             'category_finish_id' => $item['category_finish_id'] ?? null,
             'location_id' => $item['location_id'] ?? null,
