@@ -12,7 +12,7 @@ import { route } from '@/lib/route';
 import { cellInput, iconButton, numberInput } from '../../parts/items-grid/classes';
 import { getJson, warehouseContext } from '../parts/api';
 import DocumentAlert from '../parts/DocumentAlert.vue';
-import { keyedSync } from '../parts/keyedSync';
+import { keyedSync, REQUEST_LIMIT } from '../parts/keyedSync';
 import LinesTable from '../parts/LinesTable.vue';
 import SearchPicker from '../parts/SearchPicker.vue';
 import { groupIdOf, groupIds, groupRowOf, num, qty, qtyOrDash, type Option, type WarehouseContext } from '../parts/types';
@@ -129,7 +129,8 @@ async function syncGroup(groupId: number, signal: AbortSignal): Promise<void> {
         const first = props.form.items.findIndex((item) => groupIdOf(item) === groupId);
 
         props.form.items.splice(first === -1 ? props.form.items.length : first, 0, line);
-        await refreshFrom();
+        // Only shown figures: saving does not wait for them.
+        refreshFrom();
 
         return;
     }
@@ -202,8 +203,13 @@ watch(colourPieces, (next, previous) => {
     sync.schedule([...new Set([...Object.keys(next), ...Object.keys(previous)])].filter((id) => next[Number(id)] !== previous[Number(id)]).map(Number));
 });
 
-// Known before any change: the pieces each saved kg row was saved with.
-if (!props.readonly) {
+/** Starts over from the lines as loaded, before any change: the pieces each saved kg row was saved with. */
+function readLines(): void {
+    sync.cancel();
+    [typed, picked, rechecking, unknown].forEach((groups) => groups.clear());
+
+    if (props.readonly) return;
+
     props.form.items.forEach((line) => {
         const groupId = line.group_row && line.id ? groupIdOf(line) : null;
 
@@ -211,10 +217,17 @@ if (!props.readonly) {
     });
 }
 
+readLines();
 onMounted(syncAll);
 
-// After a save the form starts from the server's lines, without their calculated weight.
-watch(() => props.form.items, syncAll);
+// The server's lines again, after a save or a refusal (the array is replaced, not edited).
+watch(
+    () => props.form.items,
+    () => {
+        readLines();
+        syncAll();
+    },
+);
 
 onBeforeUnmount(() => sync.cancel());
 
@@ -270,12 +283,12 @@ function addProduct(option: Option): void {
 
 async function loadProduct(option: Option): Promise<void> {
     try {
-        const line = await getJson<TransferLine | null>(route('accounting.inventory.transfers.line', { product_id: option.value }));
+        const line = await getJson<TransferLine | null>(route('accounting.inventory.transfers.line', { product_id: option.value }), AbortSignal.timeout(REQUEST_LIMIT));
 
         if (!line) return;
 
         props.form.items.push(line);
-        await refreshFrom();
+        refreshFrom();
     } catch {
         // Nothing added; the user can try again.
     }

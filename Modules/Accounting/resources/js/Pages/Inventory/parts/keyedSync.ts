@@ -16,8 +16,11 @@ export interface KeyedSync {
     cancel: (key?: number) => void;
 }
 
-/** `run` must check `signal.aborted` after each wait before it writes anything, and throw when it fails. */
-export function keyedSync(run: (key: number, signal: AbortSignal) => Promise<void>, delay = 400): KeyedSync {
+/** How long a request that saving waits for may take. */
+export const REQUEST_LIMIT = 15_000;
+
+/** `run` must check `signal.aborted` after each wait before it writes anything, and throw when it fails; one that takes longer than `limit` is aborted and failed. */
+export function keyedSync(run: (key: number, signal: AbortSignal) => Promise<void>, delay = 400, limit = REQUEST_LIMIT): KeyedSync {
     const waiting = new Set<number>();
     const open = new Map<number, { controller: AbortController; done: Promise<void> }>();
     const failed = new Set<number>();
@@ -31,12 +34,23 @@ export function keyedSync(run: (key: number, signal: AbortSignal) => Promise<voi
         open.get(key)?.controller.abort();
 
         const controller = new AbortController();
+        let late = false;
+        const deadline = setTimeout(() => {
+            late = true;
+            controller.abort();
+        }, limit);
         const done = run(key, controller.signal)
-            .catch(() => {
-                if (!controller.signal.aborted) failed.add(key);
-            })
-            .finally(() => {
-                if (open.get(key)?.controller === controller) open.delete(key);
+            .then(() => late)
+            .catch(() => true)
+            .then((unsuccessful) => {
+                clearTimeout(deadline);
+
+                // Replaced or cancelled meanwhile: not this run's to report.
+                if (open.get(key)?.controller !== controller) return;
+
+                open.delete(key);
+
+                if (unsuccessful) failed.add(key);
             });
 
         open.set(key, { controller, done });
