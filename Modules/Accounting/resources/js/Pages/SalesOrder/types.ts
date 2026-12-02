@@ -1,10 +1,14 @@
+import type { AttachmentFields } from '../parts/attachments/attachments';
 import type { CustomerMaterial, GridRow, ServiceLine, ServiceOptions } from '../parts/items-grid/types';
 import type { StatusBadge } from '../parts/statusBadge';
 import type { Option } from '../parts/types';
 import type { TaxOption } from '../SalesQuotation/types';
 
-/** The form SalesOrderController sends and SalesOrderRequest reads. */
-export interface SalesOrderForm {
+/** The form SalesOrderRequest reads. */
+export interface SalesOrderForm extends SalesOrderValues, AttachmentFields {}
+
+/** What SalesOrderController sends of it: no attachment changes yet. */
+export interface SalesOrderValues {
     sales_quotation_id: number | string | null;
     client_id: number | string | null;
     branch_id: number | null;

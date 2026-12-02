@@ -449,9 +449,8 @@ final class ItemsGrid
         $balance = fn (?int $warehouse): string => number_format($sum($warehouse), 2, '.', '');
         $total = $sum(null);
 
-        // رصيد كل المخازن عند حده الادنى 1 او 2 او نافد يُلوَّن بلون حالته؛ كغم الصنف الرئيسي لا يقارَن بحدود.
-        $status = ! $isMain && StockLimits::isMonitored($product) ? StockStatus::for($product, $total) : null;
-        $low = in_array($status, [StockStatus::OUT, StockStatus::CRITICAL, StockStatus::LOW], true);
+        // رصيد كل المخازن بلون حالته من حدوده، وهو لون صف السطر نفسه.
+        $status = LineStockStatus::of($product, $total);
 
         $cost = $isPiece || ! $user->can('Product Update')
             ? null
@@ -462,8 +461,8 @@ final class ItemsGrid
             'label' => ProductSearch::label($product->id),
             'here' => $warehouseId ? $balance($warehouseId) : null,
             'all' => number_format($total, 2, '.', ''),
-            'tone' => $low ? StatusBadge::tone($status->color()) : null,
-            'status' => $low ? $status->getLabel() : null,
+            'tone' => $status['tone'] ?? null,
+            'status' => $status['label'] ?? null,
             'unit' => $isMain ? __('kg') : ($isPiece ? __('pcs') : ''),
             'cost' => $cost === null ? null : number_format($cost, 2, '.', ''),
         ];

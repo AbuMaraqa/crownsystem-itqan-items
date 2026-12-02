@@ -3,6 +3,7 @@
 namespace Modules\Accounting\Services;
 
 use DomainException;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Entities\SalesOrder;
 use Modules\Accounting\Entities\SalesOrderType;
@@ -111,9 +112,9 @@ class SalesOrderService
     /**
      * حفظ نموذج الطلبية من صفحتها (انشاء او تعديل): الصنف الرئيسي الجديد لا يُحفظ بلا اصنافه
      * الفرعية (بنود عرض السعر المنقولة تُترك كما في التحويل)، وبنود قسم الخدمات تُضم الى
-     * البنود بعد التحقق انها خدمات.
+     * البنود بعد التحقق انها خدمات. المرفقات مع الطلبية في معاملة واحدة.
      *
-     * @param  array<string, mixed>  $data  الرأس و items و services و customer_materials
+     * @param  array<string, mixed>  $data  الرأس و items و services و customer_materials و attachments (HasAttachments::syncAttachments)
      */
     public function saveForm(?SalesOrder $order, array $data): SalesOrder
     {
@@ -125,9 +126,15 @@ class SalesOrderService
         )));
 
         $data['items'] = SalesServiceLine::merge($items, $data['services'] ?? []);
+        $attachments = Arr::pull($data, 'attachments', []);
         unset($data['services']);
 
-        return $order ? $this->update($order, $data) : $this->create($data);
+        return DB::transaction(function () use ($order, $data, $attachments): SalesOrder {
+            $order = $order ? $this->update($order, $data) : $this->create($data);
+            $order->syncAttachments($attachments);
+
+            return $order;
+        });
     }
 
     /**

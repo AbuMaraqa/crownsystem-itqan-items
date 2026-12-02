@@ -11,6 +11,7 @@ use Inertia\Inertia;
 use Inertia\Response;
 use Modules\Accounting\Entities\Warehouse;
 use Modules\Accounting\Services\StockBalancesService;
+use Modules\Accounting\Support\LineStockStatus;
 use Modules\Accounting\Support\SelectOptions;
 use Modules\Accounting\Support\StockStatus;
 use Modules\Core\Support\AdminTable;
@@ -86,6 +87,16 @@ class StockBalanceController extends Controller
                 'status' => $filters['status'] ?? null,
             ])),
         ]);
+    }
+
+    /**
+     * حالة رصيد اصناف سطور مستند من حدودها، ليُلوَّن صف كل صنف وصل الى حد (useStockTones).
+     */
+    public function lineStatuses(Request $request): JsonResponse
+    {
+        $data = $request->validate(['ids' => ['array', 'max:5000'], 'ids.*' => ['integer']]);
+
+        return response()->json((object) LineStockStatus::forProducts($data['ids'] ?? []));
     }
 
     /**

@@ -63,7 +63,7 @@ const readonlyMeasure = (measure: (typeof measures)[number]): boolean =>
                     </tr>
                 </thead>
                 <tbody>
-                    <tr v-for="(piece, pieceIndex) in row.pieces" :key="piece._key" class="border-t border-line">
+                    <tr v-for="(piece, pieceIndex) in row.pieces" :key="piece._key" class="border-t border-line" :class="grid.stockTones.rowClass(piece.product_id)" :title="grid.stockTones.label(piece.product_id)">
                         <td class="px-2 py-1 text-center text-muted tabular-nums" dir="ltr">{{ grid.itemNumber(rowIndex) }}.{{ pieceIndex + 1 }}</td>
 
                         <td class="px-2 py-1">

@@ -8,6 +8,7 @@ import { route } from '@/lib/route';
 
 import { getJson, withQuery } from '../../parts/http';
 import type { Option } from '../../parts/types';
+import { useStockTones } from '../../parts/useStockTones';
 import { blankOutput, type OutputLine } from '../types';
 import LineCard from './LineCard.vue';
 
@@ -19,6 +20,8 @@ import LineCard from './LineCard.vue';
 const props = defineProps<{ totals: number[]; editable: boolean; errors: Record<string, string> }>();
 
 const lines = defineModel<OutputLine[]>({ required: true });
+
+const stockTones = useStockTones(() => (props.editable ? lines.value.map((line) => line.product_id) : []));
 
 async function picked(line: OutputLine, option: Option): Promise<void> {
     line.product_label = option.label;
@@ -48,7 +51,7 @@ const error = (index: number, field: string): string | undefined => props.errors
 <template>
     <div class="grid gap-3">
         <p v-if="!lines.length" class="py-6 text-center text-sm text-muted">{{ t('No produced items added yet.') }}</p>
-        <LineCard v-for="(line, index) in lines" :key="index" :number="index + 1" :total="totals[index]" :title="line.description" :editable="editable" @remove="lines.splice(index, 1)">
+        <LineCard v-for="(line, index) in lines" :key="index" :number="index + 1" :total="totals[index]" :title="line.description" :editable="editable" :class="stockTones.rowClass(line.product_id)" :tip="stockTones.label(line.product_id)" @remove="lines.splice(index, 1)">
             <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-12">
                 <div class="lg:col-span-4">
                     <RemoteSelect
