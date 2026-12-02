@@ -378,6 +378,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
                     ->middleware(AuthorizeItemsGrid::class)
                     ->group(function () {
                         Route::get('/products', 'products')->name('products');
+                        Route::get('/choices', 'choices')->name('choices');
                         Route::get('/categories', 'categories')->name('categories');
                         Route::get('/piece-outputs', 'pieceOutputs')->name('piece-outputs');
                         Route::get('/item', 'item')->name('item');

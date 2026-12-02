@@ -9,6 +9,7 @@ use Modules\Accounting\Services\CurrencyExchangeRateService;
 use Modules\Accounting\Services\ItemStockCardService;
 use Modules\Accounting\Support\CustomerProfitMargin;
 use Modules\Accounting\Support\ItemCardData;
+use Modules\Accounting\Support\ItemNameChoices;
 use Modules\Accounting\Support\ItemsGrid;
 use Modules\Accounting\Support\ItemsGridDocuments;
 use Modules\Accounting\Support\ItemsGridTotals;
@@ -33,9 +34,27 @@ class ItemsGridController extends Controller
 {
     public function products(Request $request): JsonResponse
     {
-        $data = $request->validate(['q' => ['nullable', 'string', 'max:255'], 'category_id' => ['nullable', 'integer']]);
+        $data = $request->validate([
+            'q' => ['nullable', 'string', 'max:255'],
+            'category_id' => ['nullable', 'integer'],
+            'flat' => ['nullable', 'boolean'],
+        ]);
 
-        return response()->json(ItemsGrid::searchProducts((string) ($data['q'] ?? ''), $data['category_id'] ?? null));
+        return response()->json(ItemsGrid::searchProducts((string) ($data['q'] ?? ''), $data['category_id'] ?? null, $request->boolean('flat')));
+    }
+
+    /**
+     * شركات اسم الصنف المختار من البحث، وألوانه عند كل شركة.
+     */
+    public function choices(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'product_id' => ['required', 'integer'],
+            'q' => ['nullable', 'string', 'max:255'],
+            'category_id' => ['nullable', 'integer'],
+        ]);
+
+        return response()->json(ItemNameChoices::of((int) $data['product_id'], (string) ($data['q'] ?? ''), $data['category_id'] ?? null));
     }
 
     public function categories(Request $request): JsonResponse

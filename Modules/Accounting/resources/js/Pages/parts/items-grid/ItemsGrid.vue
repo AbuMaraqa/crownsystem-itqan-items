@@ -38,6 +38,23 @@ watch(grid.totals, (value) => (totals.value = value), { immediate: true });
 
 const c = grid.config;
 const searchTabs = computed(() => (c.value.groups ? [{ mode: 'item', label: t('Item') }, { mode: 'category', label: t('Category') }] : []));
+/** The picked item name and its company, above the choices. */
+const searchTrail = computed(() => {
+    const path = grid.search.path;
+
+    return path ? [path.names.label, ...(path.company === null ? [] : [path.names.companies[path.company].label])] : [];
+});
+
+/** What the item cell asks for after a name was picked: the company, then the colour. */
+function pathHint(rowIndex: number): string | null {
+    const path = grid.search.path;
+
+    if (!path || grid.search.rowIndex !== rowIndex) return null;
+    if (path.company === null) return 'Choose the company';
+
+    return path.names.companies[path.company].items.some((item) => item.colour) ? 'Choose the colour' : 'Choose the item';
+}
+
 const columnCount = computed(() => 5 + (c.value.showLength ? 1 : 0) + (c.value.showPrices ? 2 : 0) + (c.value.showDiscount ? 2 : 0));
 
 const priceFields = ['discount_rate', 'discount_amount'] as const;
@@ -131,7 +148,7 @@ const priceFields = ['discount_rate', 'discount_amount'] as const;
                                         autocomplete="off"
                                         :data-cell="`${rowIndex}:product`"
                                         :readonly="!c.editable"
-                                        :placeholder="t('Search by name, sku or barcode.')"
+                                        :placeholder="t(pathHint(rowIndex) ?? 'Search by name, sku or barcode.')"
                                         :class="[cellInput, row.pricing_type === 'weight' ? 'font-semibold' : '']"
                                         @input="grid.queueSearch(rowIndex, ($event.target as HTMLInputElement).value)"
                                         @focus="grid.onProductFocus(rowIndex)"
@@ -147,6 +164,9 @@ const priceFields = ['discount_rate', 'discount_amount'] as const;
                                     :loading="grid.search.loading"
                                     :tabs="searchTabs"
                                     :mode="grid.search.mode"
+                                    :trail="searchTrail"
+                                    :hint="pathHint(rowIndex)"
+                                    @back="grid.searchBack(rowIndex)"
                                     @choose="grid.chooseResult(rowIndex, $event)"
                                     @hover="grid.search.highlight = $event"
                                     @mode="grid.setSearchMode(rowIndex, $event as 'item' | 'category')"

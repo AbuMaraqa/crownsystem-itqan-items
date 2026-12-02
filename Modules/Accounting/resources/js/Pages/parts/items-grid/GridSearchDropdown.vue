@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '@/lib/i18n';
-import { Layers } from '@/lib/icons';
+import { ChevronRight, Layers } from '@/lib/icons';
 
 import type { Anchor } from './useItemsGrid';
 import type { SearchResult } from './types';
@@ -20,9 +20,13 @@ defineProps<{
     tabs?: { mode: string; label: string }[];
     mode?: string;
     compact?: boolean;
+    /** A picked item name and its company: shown above the list, with a way back. */
+    trail?: string[];
+    /** What to choose now (a translation key), under the trail. */
+    hint?: string | null;
 }>();
 
-const emit = defineEmits<{ choose: [result: SearchResult]; hover: [index: number]; mode: [mode: string] }>();
+const emit = defineEmits<{ choose: [result: SearchResult]; hover: [index: number]; mode: [mode: string]; back: [] }>();
 </script>
 
 <template>
@@ -47,6 +51,22 @@ const emit = defineEmits<{ choose: [result: SearchResult]; hover: [index: number
                 </button>
             </div>
 
+            <div v-if="trail?.length" class="flex shrink-0 items-center gap-2 border-b border-line bg-gray-50 px-2 py-1.5 dark:bg-white/[0.03]">
+                <button
+                    type="button"
+                    class="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-gray-200 dark:text-gray-400 dark:hover:bg-white/10"
+                    :aria-label="t('Back')"
+                    :title="t('Back')"
+                    @mousedown.prevent="emit('back')"
+                >
+                    <ChevronRight class="size-4 ltr:rotate-180" />
+                </button>
+                <span class="min-w-0">
+                    <span class="block truncate text-sm font-semibold text-ink">{{ trail.join(' — ') }}</span>
+                    <span v-if="hint" class="block text-[11px] text-muted">{{ t(hint) }}</span>
+                </span>
+            </div>
+
             <div class="min-h-0 flex-1 overflow-y-auto py-1">
                 <button
                     v-for="(result, index) in results"
@@ -62,13 +82,17 @@ const emit = defineEmits<{ choose: [result: SearchResult]; hover: [index: number
                     <span class="flex min-w-0 items-center gap-2">
                         <Layers v-if="mode === 'category' || result.kind === 'group' || result.kind === 'category'" class="size-4 shrink-0 text-brand-500" />
                         <span class="min-w-0">
-                            <span class="block truncate" :class="{ 'font-semibold': result.kind === 'group' || result.kind === 'category' }">{{ result.label }}</span>
+                            <span class="block truncate" :class="{ 'font-semibold': result.kind === 'group' || result.kind === 'category' }">{{ result.colour || result.label }}</span>
                             <span v-if="result.kind === 'category'" class="block truncate text-[11px] text-muted">{{ t('Category · pick it, then add its items under it') }}</span>
                             <span v-else-if="result.kind === 'group'" class="block truncate text-[11px] text-muted">{{ t('Category · by weight: its profiles go inside it') }}</span>
-                            <span v-else-if="result.group_label" class="block truncate text-[11px] text-muted">{{ t('Goes into:') }} {{ result.group_label }}</span>
+                            <span v-else-if="result.kind === 'name' && result.companies !== 1" class="block truncate text-[11px] text-muted">{{ t('Companies: :count', { count: result.companies ?? 0 }) }}</span>
+                            <span v-else-if="result.kind === 'name' || result.kind === 'company'" class="block truncate text-[11px] text-muted">{{ t('Choices: :count', { count: result.choices ?? 0 }) }}</span>
+                            <span v-else-if="!result.colour && result.group_label" class="block truncate text-[11px] text-muted">{{ t('Goes into:') }} {{ result.group_label }}</span>
                         </span>
                     </span>
-                    <span v-if="result.barcode" class="shrink-0 font-mono text-xs text-muted" dir="ltr">{{ result.barcode }}</span>
+                    <span v-if="result.code && result.colour" class="shrink-0 font-mono text-xs text-muted" dir="ltr">{{ result.code }}</span>
+                    <ChevronRight v-else-if="result.kind === 'name' || result.kind === 'company'" class="size-4 shrink-0 text-gray-400 rtl:rotate-180" />
+                    <span v-else-if="result.barcode" class="shrink-0 font-mono text-xs text-muted" dir="ltr">{{ result.barcode }}</span>
                 </button>
 
                 <p v-if="loading" class="px-3 py-2 text-sm text-muted">{{ t('Searching...') }}</p>

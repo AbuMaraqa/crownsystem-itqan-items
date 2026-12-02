@@ -1,5 +1,7 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch, type InjectionKey, type Ref } from 'vue';
 
+import { matchesSearch } from '@/lib/searchText';
+
 import { createGridApi } from './api';
 import type {
     AccessoryPayload,
@@ -12,6 +14,7 @@ import type {
     GroupPayload,
     GridRow,
     LineNotice,
+    ItemNameChoices,
     ProductPayload,
     SearchResult,
     StockInfo,
@@ -708,6 +711,8 @@ export function useItemsGrid(rows: Ref<GridRow[]>, configSource: () => GridConfi
         loading: false,
         mode: 'item' as 'item' | 'category',
         anchor: null as Anchor | null,
+        /** A picked item name: its companies, and the chosen one. `term` brings the search back. */
+        path: null as { term: string; names: ItemNameChoices; company: number | null } | null,
     });
 
     const pieceSearch = reactive({
@@ -766,7 +771,90 @@ export function useItemsGrid(rows: Ref<GridRow[]>, configSource: () => GridConfi
 
     function queueSearch(rowIndex: number, term: string): void {
         clearTimeout(searchTimer);
-        searchTimer = setTimeout(() => searchProducts(rowIndex, term), 220);
+
+        // Inside a picked name, typing narrows its companies or colours.
+        if (search.path) showPath(term);
+        else searchTimer = setTimeout(() => searchProducts(rowIndex, term), 220);
+    }
+
+    /** The companies of the picked name, or the items of the chosen company, narrowed by `needle`. */
+    function showPath(needle = ''): void {
+        if (!search.path) return;
+
+        const { names, company } = search.path;
+        const options: SearchResult[] =
+            company === null
+                ? names.companies.map((option, index) => ({ id: index, label: option.label, kind: 'company', choices: option.items.length }))
+                : names.companies[company].items;
+
+        search.results = options.filter((option) => matchesSearch(option.kind === 'company' ? option.label : `${option.colour ?? ''} ${option.label}`, needle));
+        search.highlight = 0;
+    }
+
+    /** An item name was picked: its companies, then their colours; a step with one choice is skipped. */
+    async function openName(rowIndex: number, option: SearchResult): Promise<void> {
+        const row = rows.value[rowIndex];
+        const term = row.product_label;
+        const token = ++searchToken;
+
+        clearTimeout(searchTimer);
+        searchRequest?.abort();
+        searchRequest = new AbortController();
+        search.results = [];
+        search.loading = true;
+
+        try {
+            const names = await api.choices(option.id, term, row.category_id ?? null, searchRequest.signal);
+
+            if (token !== searchToken || search.rowIndex !== rowIndex) return;
+
+            search.path = { term, names, company: null };
+            row.product_label = '';
+
+            if (names.companies.length === 1) openCompany(rowIndex, 0);
+            else if (names.company !== null) openCompany(rowIndex, names.company);
+            else showPath();
+        } catch {
+            // Replaced by a newer search.
+        } finally {
+            if (token === searchToken) search.loading = false;
+        }
+    }
+
+    function openCompany(rowIndex: number, company: number): void {
+        if (!search.path) return;
+
+        const items = search.path.names.companies[company].items;
+
+        if (items.length === 1) {
+            void chooseProduct(rowIndex, items[0]);
+
+            return;
+        }
+
+        search.path.company = company;
+        rows.value[rowIndex].product_label = '';
+        showPath();
+    }
+
+    /** One step back: the companies, then the search as it was. */
+    function searchBack(rowIndex: number): void {
+        if (!search.path) return;
+
+        const { term, names, company } = search.path;
+        const row = rows.value[rowIndex];
+
+        if (company !== null && names.companies.length > 1) {
+            search.path.company = null;
+            row.product_label = '';
+            showPath();
+
+            return;
+        }
+
+        search.path = null;
+        row.product_label = term;
+        void searchProducts(rowIndex, term);
     }
 
     async function searchProducts(rowIndex: number, term: string): Promise<void> {
@@ -837,6 +925,7 @@ export function useItemsGrid(rows: Ref<GridRow[]>, configSource: () => GridConfi
         search.loading = false;
         search.results = [];
         search.highlight = 0;
+        search.path = null;
     }
 
     function onProductFocus(rowIndex: number): void {
@@ -870,6 +959,11 @@ export function useItemsGrid(rows: Ref<GridRow[]>, configSource: () => GridConfi
             search.highlight = Math.max(search.highlight - 1, 0);
         } else if (event.key === 'Escape') {
             closeSearch();
+        } else if (event.key === 'Backspace' && search.path && search.rowIndex === rowIndex && !rows.value[rowIndex]?.product_label) {
+            event.preventDefault();
+            searchBack(rowIndex);
+        } else if (event.key === 'Enter' && search.path && search.rowIndex === rowIndex && !open) {
+            event.preventDefault();
         } else if (event.key === 'Enter' && open) {
             event.preventDefault();
             chooseResult(rowIndex, search.results[search.highlight]);
@@ -883,6 +977,8 @@ export function useItemsGrid(rows: Ref<GridRow[]>, configSource: () => GridConfi
 
         if (search.mode === 'category' || option.kind === 'category') chooseCategory(rowIndex, option);
         else if (option.kind === 'group') void chooseGroup(rowIndex, option);
+        else if (option.kind === 'name') void openName(rowIndex, option);
+        else if (option.kind === 'company') openCompany(rowIndex, option.id);
         else void chooseProduct(rowIndex, option);
     }
 
@@ -1154,7 +1250,7 @@ export function useItemsGrid(rows: Ref<GridRow[]>, configSource: () => GridConfi
             const results =
                 which === 'output'
                     ? await api.searchPieceOutputs(needle, piece.source_product_id, pieceRequest.signal, row.product_id ? null : row.category_finish_id)
-                    : await api.searchProducts(needle, null, pieceRequest.signal);
+                    : await api.searchItems(needle, pieceRequest.signal);
 
             if (token !== pieceSearchToken || pieceSearch.rowIndex !== rowIndex || pieceSearch.pieceIndex !== pieceIndex) return;
 
@@ -1584,6 +1680,7 @@ export function useItemsGrid(rows: Ref<GridRow[]>, configSource: () => GridConfi
         pieceSearch,
         queueSearch,
         setSearchMode,
+        searchBack,
         chooseResult,
         onProductFocus,
         onProductBlur,

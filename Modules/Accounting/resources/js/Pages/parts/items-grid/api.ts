@@ -5,6 +5,7 @@ import type {
     GridContext,
     GroupPayload,
     ItemDetails,
+    ItemNameChoices,
     ProductPayload,
     SearchResult,
     ServerTotals,
@@ -96,6 +97,10 @@ export function createGridApi(document: string, context: () => GridContext) {
     return {
         searchProducts: (q: string, categoryId: number | null, signal?: AbortSignal) =>
             getJson<SearchResult[]>(url('products', { q, category_id: categoryId ?? undefined }), signal),
+        /** The items one by one, not gathered by name (a piece's source item). */
+        searchItems: (q: string, signal?: AbortSignal) => getJson<SearchResult[]>(url('products', { q, flat: 1 }), signal),
+        choices: (productId: number, q: string, categoryId: number | null, signal?: AbortSignal) =>
+            getJson<ItemNameChoices>(url('choices', { product_id: productId, q, category_id: categoryId ?? undefined }), signal),
         searchCategories: (q: string, signal?: AbortSignal) => getJson<SearchResult[]>(url('categories', { q }), signal),
         searchPieceOutputs: (q: string, sourceProductId: number | null, signal?: AbortSignal, groupId: number | null = null) =>
             getJson<SearchResult[]>(

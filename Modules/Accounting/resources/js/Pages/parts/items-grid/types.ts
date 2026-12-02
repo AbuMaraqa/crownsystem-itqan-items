@@ -185,11 +185,28 @@ export interface SearchResult {
     /**
      * `group`: a price group (category × colour), the id is the group's.
      * `category`: a category; picked, it becomes a group header and its items are added under it.
+     * `name`: an item name with several choices; picked, its companies are offered, then the colours.
+     * `company`: a company of the picked name; the id is its place in ItemNameChoices.companies.
      */
-    kind?: 'item' | 'group' | 'category';
+    kind?: 'item' | 'group' | 'category' | 'name' | 'company';
+    /** A name: how many companies have it. */
+    companies?: number;
+    /** A name or a company: how many items it leads to. */
+    choices?: number;
+    /** A choice of a picked name: its colour (empty when it has none) and its code. */
+    colour?: string;
+    code?: string;
     /** A colour variation: the group line it goes into. */
     group_label?: string | null;
     barcode?: string | null;
+}
+
+/** Support\ItemNameChoices::of(): the companies of an item name and its items in each of them. */
+export interface ItemNameChoices {
+    label: string;
+    companies: { id: number; label: string; items: SearchResult[] }[];
+    /** The place of the company written in the search, if any. */
+    company: number | null;
 }
 
 /** Support\ItemsGrid::groupPayload(): a price group and its kg price for the party. */

@@ -133,7 +133,10 @@ class PriceGroupLinesTest extends TestCase
         // المقطع نفسه لا يُباع: ألوانه هي ما يُختار.
         $this->assertFalse($results->contains(fn (array $result) => $result['kind'] === 'item' && $result['id'] === $this->profile->id));
 
-        $colours = collect($this->grid('products', ['q' => 'W45'])->json())->where('kind', 'item');
+        // المقطع بألوانه سطر واحد باسمه، ثم يُختار اللون (ItemNameChoices).
+        $name = collect($this->grid('products', ['q' => 'W45'])->json())->firstWhere('kind', 'name');
+        $this->assertSame('ثابت مجرين W45', $name['label']);
+        $colours = collect($this->grid('choices', ['product_id' => $name['id']])->json('companies'))->flatMap(fn (array $company) => $company['items']);
         $this->assertSame([$this->whiteW45->id, $this->meshW45->id], $colours->pluck('id')->sort()->values()->all());
         $this->assertSame('الوبين — أبيض', $colours->firstWhere('id', $this->whiteW45->id)['group_label']);
     }

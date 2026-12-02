@@ -60,12 +60,13 @@ final class ItemsGrid
      *
      * - التصنيفات المطابقة اولاً، كما في النظام القديم: التصنيف يصير رأس مجموعة تُضاف اصنافه تحته.
      * - ثم مجموعات السعر (التصنيف × اللون): تصير سطراً رئيسياً بالكيلو قطعه ألوان مقاطعه.
-     * - ثم الاصناف. مقطع الوزن الذي له ألوان تحل محله ألوانه (يُباع اللون لا المقطع)، مع اسم مجموعتها.
+     * - ثم الاصناف بالاسم مرة واحدة (ItemNameChoices): تُختار الشركة ثم اللون. ومن كتب رقم الصنف او
+     *   باركوده يجد الصنف نفسه مباشرة. $flat: الاصناف بلا جمع بالاسم (الصنف المصدر للقطعة).
      * - داخل صف مجموعة تصنيف قديم يقتصر البحث على اصناف التصنيف وفروعه.
      *
-     * @return array<int, array{id: int, label: string, kind: 'category'|'group'|'item', group_label: ?string}>
+     * @return array<int, array{id: int, label: string, kind: 'category'|'group'|'item'|'name', group_label: ?string}>
      */
-    public static function searchProducts(string $term, mixed $categoryId = null): array
+    public static function searchProducts(string $term, mixed $categoryId = null, bool $flat = false): array
     {
         $categories = filled($categoryId) || trim($term) === '' ? [] : CategorySearch::options($term, 5);
         $groups = filled($categoryId) ? [] : PriceGroupSearch::options($term, 8);
@@ -79,7 +80,42 @@ final class ItemsGrid
             $results[] = ['id' => (int) $groupId, 'label' => $label, 'kind' => 'group', 'group_label' => null];
         }
 
-        return [...$results, ...self::searchItems($term, $categoryId)];
+        return [...$results, ...($flat ? self::searchItems($term, $categoryId) : self::searchNames($term, $categoryId))];
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private static function searchNames(string $term, mixed $categoryId): array
+    {
+        // مرشحون اكثر من المعروض: الاسم الواحد يجمع اصنافاً كثيرة.
+        $options = self::goodsOptions($term, $categoryId, 60);
+        $coded = self::codeMatches(array_keys($options), $term);
+
+        return $coded !== []
+            ? self::itemRows(array_intersect_key($options, array_flip($coded)))
+            : ItemNameChoices::results($options, $categoryId);
+    }
+
+    /**
+     * ما يبدأ رقمه او باركوده بنص البحث: المستخدم يقصد صنفاً بعينه لا اسماً.
+     *
+     * @param  list<int>  $ids
+     * @return list<int>
+     */
+    private static function codeMatches(array $ids, string $term): array
+    {
+        $term = trim($term);
+
+        if ($ids === [] || preg_match('/\d{4}/', $term) !== 1) {
+            return [];
+        }
+
+        $starts = fn (?string $code): bool => filled($code) && str_starts_with(mb_strtolower($code), mb_strtolower($term));
+
+        return Product::query()->whereIn('id', $ids)->get(['id', 'sku', 'barcode'])
+            ->filter(fn (Product $product): bool => $starts($product->sku) || $starts($product->barcode))
+            ->modelKeys();
     }
 
     /**
@@ -90,13 +126,29 @@ final class ItemsGrid
      */
     public static function searchItems(string $term, mixed $categoryId = null): array
     {
+        return self::itemRows(self::goodsOptions($term, $categoryId, 25));
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private static function goodsOptions(string $term, mixed $categoryId, int $limit): array
+    {
         $options = filled($categoryId)
-            ? CategorySearch::productOptions($categoryId, $term, 25)
-            : ProductSearch::options($term, 25, itemType: ItemType::GOODS->value);
+            ? CategorySearch::productOptions($categoryId, $term, $limit)
+            : ProductSearch::options($term, $limit, itemType: ItemType::GOODS->value);
 
         $serviceIds = Product::query()->whereIn('id', array_keys($options))->where('item_type', ItemType::SERVICE->value)->pluck('id')->all();
-        $options = array_diff_key($options, array_flip($serviceIds));
 
+        return array_diff_key($options, array_flip($serviceIds));
+    }
+
+    /**
+     * @param  array<int, string>  $options
+     * @return list<array{id: int, label: string, kind: 'item', group_label: ?string}>
+     */
+    private static function itemRows(array $options): array
+    {
         $colours = self::colourVariations(array_keys($options));
         // الصنف الفرعي القديم يظهر مع اسم صنفه الرئيسي لانه سيُضاف داخله.
         $results = [];
