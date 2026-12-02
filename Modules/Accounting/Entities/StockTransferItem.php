@@ -4,10 +4,16 @@ namespace Modules\Accounting\Entities;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Modules\Accounting\Entities\Concerns\HasPriceGroup;
 use Modules\Accounting\Entities\Concerns\IsInventoryDocumentLine;
 
+/**
+ * سطر مجموعة السعر (category_finish_id بلا صنف) ينقل كيلو المجموعة بطبقات كلفته بلا مواقع؛
+ * ألوانها سطور اصناف بالعدد بلا قيمة.
+ */
 class StockTransferItem extends Model
 {
+    use HasPriceGroup;
     use IsInventoryDocumentLine;
 
     protected $fillable = [

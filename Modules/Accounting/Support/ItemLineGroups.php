@@ -44,7 +44,8 @@ class ItemLineGroups
 
     /**
      * سطور اصناف مسطّحة (تسوية، جرد، تحويل): تُجمع ألوان المقاطع تحت مجموعة سعرها
-     * (التصنيف × اللون) باستعلام واحد، والباقي صفوف مستقلة.
+     * (التصنيف × اللون) باستعلام واحد، والباقي صفوف مستقلة. سطر كيلو المجموعة نفسه (بلا صنف،
+     * وفيه category_finish_id) ينضم الى مجموعته ويُعلَّم group_row = true.
      *
      * @param  array<int, array<string, mixed>>  $lines
      * @return array<int, array{key: string, main: bool, label: ?string, lines: array<int, array<string, mixed>>}>
@@ -56,12 +57,21 @@ class ItemLineGroups
         $groupOf = $productIds === []
             ? []
             : Product::query()->whereIn('id', $productIds)->whereNotNull('category_finish_id')->pluck('category_finish_id', 'id')->all();
+        $groupRowOf = fn (array $line): ?int => blank($line[$productKey] ?? null) && filled($line['category_finish_id'] ?? null)
+            ? (int) $line['category_finish_id']
+            : null;
+        $rowGroups = array_filter(array_map($groupRowOf, $lines));
 
-        $labels = PriceGroupSearch::labels(array_values(array_unique($groupOf)));
+        $labels = PriceGroupSearch::labels(array_values(array_unique([...array_values($groupOf), ...array_values($rowGroups)])));
         $groups = [];
 
         foreach ($lines as $index => $line) {
-            $groupId = $groupOf[(int) ($line[$productKey] ?? 0)] ?? null;
+            $rowGroup = $groupRowOf($line);
+            $groupId = $rowGroup ?? $groupOf[(int) ($line[$productKey] ?? 0)] ?? null;
+
+            if ($rowGroup) {
+                $line['group_row'] = true;
+            }
 
             if (! $groupId) {
                 $groups['line-'.$index] = ['key' => 'line-'.$index, 'main' => false, 'label' => null, 'lines' => [$index => $line]];

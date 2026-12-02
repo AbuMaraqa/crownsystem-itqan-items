@@ -2,6 +2,7 @@ import type { DocumentRecord, GroupedLine, Option, OrderSummary, WarehouseContex
 
 /** One purchase order line (or piece) on the receipt (GoodsReceiptService::formLines). */
 export interface ReceiptLine extends GroupedLine {
+    product_id: number;
     key: string;
     id: number | null;
     purchase_order_item_id: number;

@@ -25,7 +25,7 @@ use Modules\Accounting\Support\InventoryLines;
 use Modules\Accounting\Support\Number;
 use Modules\Accounting\Support\SelectOptions;
 use Modules\Core\Support\AdminFilter;
-use Modules\Core\Support\RecordInfo;
+use Modules\Items\Support\PriceGroupSearch;
 
 /**
  * التحويل المخزني بين مخزنين، او نقل داخل نفس المخزن الى موقع آخر حين يمتلئ موقع الصنف.
@@ -114,18 +114,22 @@ class StockTransferController extends Controller
     public function edit(int $stockTransfer): Response
     {
         $transfer = $this->transfers->findForPage($stockTransfer);
+        $canSeeCost = (bool) auth()->user()?->can('Stock Value View');
+        // سطر كيلو مجموعة السعر: product_id فارغ، والكمية كيلو بلا مواقع؛ group_row و group_label من byPriceGroup.
         $lines = InventoryLines::byPriceGroup($transfer->items->map(fn (StockTransferItem $item) => [
             'id' => $item->id,
             'product_id' => $item->product_id,
+            'category_finish_id' => $item->category_finish_id,
             'barcode' => $item->barcode,
             'description' => $item->description,
             'quantity' => (float) $item->quantity,
+            'weight' => (float) $item->weight,
             'from_location_id' => $item->from_location_id,
             'to_location_id' => $item->to_location_id,
             'from_code' => $item->fromLocation?->code,
             'to_code' => $item->toLocation?->code,
             'notes' => $item->notes,
-            'total_cost' => Number::money($item->total_cost),
+            'total_cost' => $canSeeCost ? Number::money($item->total_cost) : null,
         ])->all());
 
         return Inertia::render('Accounting/Inventory/StockTransfer/Edit', [
@@ -198,17 +202,24 @@ class StockTransferController extends Controller
 
     public function info(int $stockTransfer): JsonResponse
     {
-        return response()->json(RecordInfo::of($this->find($stockTransfer)));
+        return response()->json($this->infoWithoutCost($this->find($stockTransfer)));
     }
 
     /**
-     * عند تغيير مخزن: مواقعه، ورصيد الاصناف واماكنها فيه (للمخزن المرسل).
+     * عند تغيير مخزن: مواقعه، ورصيد الاصناف واماكنها فيه (للمخزن المرسل)، ورصيد كيلو مجموعات
+     * السعر (group_ids[]).
      */
     public function warehouse(Request $request): JsonResponse
     {
-        $data = $request->validate(['warehouse_id' => ['nullable', 'integer'], 'product_ids' => ['array', 'max:2000'], 'product_ids.*' => ['integer']]);
+        $data = $request->validate([
+            'warehouse_id' => ['nullable', 'integer'],
+            'product_ids' => ['array', 'max:2000'],
+            'product_ids.*' => ['integer'],
+            'group_ids' => ['array', 'max:2000'],
+            'group_ids.*' => ['integer'],
+        ]);
 
-        return response()->json(InventoryLines::warehouseContext($data['warehouse_id'] ?? null, $data['product_ids'] ?? []));
+        return response()->json(InventoryLines::warehouseContext($data['warehouse_id'] ?? null, $data['product_ids'] ?? [], $data['group_ids'] ?? []));
     }
 
     public function products(Request $request): JsonResponse
@@ -217,14 +228,40 @@ class StockTransferController extends Controller
     }
 
     /**
-     * سطر الصنف المختار بكمية واحد، تحت صنفه الرئيسي ان كان صنفاً فرعياً.
+     * سطر الصنف المختار بكمية واحد، تحت صنفه الرئيسي ان كان صنفاً فرعياً؛ او سطر كيلو مجموعة سعر
+     * (category_finish_id) بالكيلو المقترح = الوزن المحسوب لقطع ألوانها المرسلة في pieces[]
+     * (product_id, quantity)، ورصيد كيلوها في المخزن المرسل (from_warehouse_id).
      */
     public function line(Request $request): JsonResponse
     {
-        $data = $request->validate(['product_id' => ['required', 'integer']]);
+        $data = $request->validate([
+            'product_id' => ['nullable', 'integer', 'required_without:category_finish_id'],
+            'category_finish_id' => ['nullable', 'integer'],
+            'from_warehouse_id' => ['nullable', 'integer'],
+            'pieces' => ['array', 'max:500'],
+            'pieces.*.product_id' => ['nullable', 'integer'],
+            'pieces.*.quantity' => ['nullable', 'numeric', 'min:0'],
+        ]);
+
+        if (blank($data['product_id'] ?? null)) {
+            $line = $this->service->groupLine((int) $data['category_finish_id'], $data['pieces'] ?? [], $data['from_warehouse_id'] ?? null);
+
+            return response()->json($line ? InventoryLines::byPriceGroup([[...$this->blankLine(), ...$line]])[0] : null);
+        }
+
         $line = InventoryLines::productLine($data['product_id']);
 
         return response()->json($line ? [...$this->blankLine(), ...$line] : null);
+    }
+
+    /**
+     * مجموعات السعر (التصنيف × اللون) لاضافة سطر كيلو مجموعة الى التحويل.
+     */
+    public function priceGroups(Request $request): JsonResponse
+    {
+        $term = trim($request->string('q')->toString());
+
+        return response()->json($term === '' ? [] : SelectOptions::from(PriceGroupSearch::options($term, 10)));
     }
 
     private function find(int $id): StockTransfer
@@ -249,8 +286,8 @@ class StockTransferController extends Controller
     {
         return [
             'warehouseOptions' => SelectOptions::from(Warehouse::options()),
-            'fromContext' => InventoryLines::warehouseContext($fromWarehouseId, array_column($lines, 'product_id')),
-            'toContext' => InventoryLines::warehouseContext($toWarehouseId, []),
+            'fromContext' => InventoryLines::warehouseContext($fromWarehouseId, array_column($lines, 'product_id'), InventoryLines::groupIds($lines)),
+            'toContext' => InventoryLines::warehouseContext($toWarehouseId, [], InventoryLines::groupIds($lines)),
             'canSeeCost' => (bool) auth()->user()?->can('Stock Value View'),
         ];
     }

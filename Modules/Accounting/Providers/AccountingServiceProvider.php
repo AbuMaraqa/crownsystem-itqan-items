@@ -4,6 +4,7 @@ namespace Modules\Accounting\Providers;
 
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\ServiceProvider;
+use Modules\Accounting\Console\Commands\AuditAdjustmentJournals;
 use Modules\Accounting\Console\Commands\BackfillUserAccounts;
 use Modules\Accounting\Console\Commands\RebuildAccountBalances;
 use Modules\Accounting\Console\Commands\SwitchBaseCurrency;
@@ -80,6 +81,7 @@ class AccountingServiceProvider extends ServiceProvider
     protected function registerCommands(): void
     {
         $this->commands([
+            AuditAdjustmentJournals::class,
             BackfillUserAccounts::class,
             RebuildAccountBalances::class,
             SwitchBaseCurrency::class,

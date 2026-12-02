@@ -2,6 +2,7 @@ import type { DocumentRecord, GroupedLine, Option, OrderSummary, WarehouseContex
 
 /** One sales order line (or piece) on the delivery note (DeliveryNoteService::formLines). */
 export interface DeliveryLine extends GroupedLine {
+    product_id: number;
     key: string;
     id: number | null;
     sales_order_item_id: number;
