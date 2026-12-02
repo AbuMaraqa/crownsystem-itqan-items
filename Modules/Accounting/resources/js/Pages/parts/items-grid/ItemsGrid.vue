@@ -45,14 +45,14 @@ const searchTrail = computed(() => {
     return path ? [path.names.label, ...(path.company === null ? [] : [path.names.companies[path.company].label])] : [];
 });
 
-/** What the item cell asks for after a name was picked: the company, then the colour. */
+/** What the item cell asks for after a name was picked: the company, then the item. */
 function pathHint(rowIndex: number): string | null {
     const path = grid.search.path;
 
     if (!path || grid.search.rowIndex !== rowIndex) return null;
     if (path.company === null) return 'Choose the company';
 
-    return path.names.companies[path.company].items.some((item) => item.colour) ? 'Choose the colour' : 'Choose the item';
+    return 'Choose the item';
 }
 
 const columnCount = computed(() => 5 + (c.value.showLength ? 1 : 0) + (c.value.showPrices ? 2 : 0) + (c.value.showDiscount ? 2 : 0));
@@ -148,7 +148,7 @@ const priceFields = ['discount_rate', 'discount_amount'] as const;
                                         autocomplete="off"
                                         :data-cell="`${rowIndex}:product`"
                                         :readonly="!c.editable"
-                                        :placeholder="t(pathHint(rowIndex) ?? 'Search by name, sku or barcode.')"
+                                        :placeholder="t(pathHint(rowIndex) ?? 'Colour, colour number, or item')"
                                         :class="[cellInput, row.pricing_type === 'weight' ? 'font-semibold' : '']"
                                         @input="grid.queueSearch(rowIndex, ($event.target as HTMLInputElement).value)"
                                         @focus="grid.onProductFocus(rowIndex)"

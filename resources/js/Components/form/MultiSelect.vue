@@ -6,6 +6,7 @@ import { computed, ref, useId, watch } from 'vue';
 import { t } from '@/lib/i18n';
 
 import Field from './Field.vue';
+import ItemOption from './ItemOption.vue';
 import type { Option } from './SelectInput.vue';
 
 const props = defineProps<{
@@ -21,7 +22,7 @@ const props = defineProps<{
     remote?: boolean;
 }>();
 
-const emit = defineEmits<{ search: [term: string] }>();
+const emit = defineEmits<{ search: [term: string]; open: [option: Option] }>();
 
 const model = defineModel<(string | number)[] | string | number | null>();
 const id = useId();
@@ -45,6 +46,15 @@ const visible = computed(() => {
 
 const labelOf = (value: string | number): string =>
     props.options.find((option) => String(option.value) === String(value))?.label ?? String(value);
+
+/** A group option (`kind`) is opened, not chosen: the list stays open with what is inside it (RemoteSelect). */
+function onSelect(event: Event, option: Option): void {
+    if (!option.kind) return;
+
+    event.preventDefault();
+    search.value = '';
+    emit('open', option);
+}
 
 function remove(value: string | number): void {
     model.value = props.single ? null : selected.value.filter((item) => item !== value);
@@ -80,8 +90,9 @@ function remove(value: string | number): void {
                             :key="option.value"
                             :value="option.value"
                             class="flex cursor-pointer items-center justify-between gap-2 rounded px-2 py-1.5 text-sm data-[highlighted]:bg-surface"
+                            @select="onSelect($event, option)"
                         >
-                            {{ option.label }}
+                            <ItemOption :option="option" />
                             <ComboboxItemIndicator><Check class="size-4 text-brand" /></ComboboxItemIndicator>
                         </ComboboxItem>
                     </ComboboxViewport>

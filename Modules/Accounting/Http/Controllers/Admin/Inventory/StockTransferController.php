@@ -26,6 +26,7 @@ use Modules\Accounting\Support\Number;
 use Modules\Accounting\Support\SelectOptions;
 use Modules\Core\Support\AdminFilter;
 use Modules\Core\Support\RecordInfo;
+use Modules\Items\Support\ItemSearch;
 
 /**
  * التحويل المخزني بين مخزنين، او نقل داخل نفس المخزن الى موقع آخر حين يمتلئ موقع الصنف.
@@ -213,7 +214,7 @@ class StockTransferController extends Controller
 
     public function products(Request $request): JsonResponse
     {
-        return response()->json(InventoryLines::search($request->string('q')->toString()));
+        return response()->json(ItemSearch::picker($request->string('q')->toString(), $request->query('group_id')));
     }
 
     /**

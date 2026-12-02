@@ -7,6 +7,7 @@
  * - `url` answers `?q=term` with a list of `{ value, label }`; extra fields are kept.
  * - `initial` holds the options already chosen, so a saved value shows its label.
  * - `picked` fires with the whole option when the user chooses one.
+ * - An option with `kind: 'group'` (Support\ItemSearch::picker()) opens: the next searches carry its `group_id`.
  */
 import { onBeforeUnmount, onMounted, shallowRef } from 'vue';
 
@@ -30,6 +31,8 @@ const emit = defineEmits<{ picked: [option: T] }>();
 
 const model = defineModel<string | number | null>();
 const options = shallowRef<T[]>([...props.initial]);
+/** The opened price group: only its sub-items are searched. */
+let group: Option | null = null;
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 let request: AbortController | undefined;
@@ -40,14 +43,17 @@ async function load(term: string): Promise<void> {
 
     try {
         const separator = props.url.includes('?') ? '&' : '?';
-        const response = await fetch(`${props.url}${separator}q=${encodeURIComponent(term)}`, { headers: { Accept: 'application/json' }, signal: request.signal });
+        const inside = group ? `&group_id=${group.group_id}` : '';
+        const response = await fetch(`${props.url}${separator}q=${encodeURIComponent(term)}${inside}`, { headers: { Accept: 'application/json' }, signal: request.signal });
 
         if (!response.ok) return;
 
         const found = (await response.json()) as T[];
         const chosen = options.value.filter((option) => String(option.value) === String(model.value));
 
-        options.value = [...chosen, ...found.filter((option) => String(option.value) !== String(model.value))];
+        const back = group ? [{ value: 'back', label: group.label, kind: 'back' } as unknown as T] : [];
+
+        options.value = [...back, ...chosen, ...found.filter((option) => String(option.value) !== String(model.value))];
     } catch {
         // A newer search replaced this one, or the network failed: the list stays as it is.
     }
@@ -58,7 +64,14 @@ function search(term: string): void {
     timer = setTimeout(() => load(term), 250);
 }
 
+function open(option: Option): void {
+    clearTimeout(timer);
+    group = option.kind === 'group' ? option : null;
+    void load('');
+}
+
 function choose(value: unknown): void {
+    group = null;
     model.value = value as string | number | null;
 
     const option = options.value.find((item) => String(item.value) === String(value));
@@ -73,5 +86,5 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <MultiSelect :model-value="model" single remote :options="options" :label="label" :error="error" :hint="hint" :required="required" :placeholder="placeholder" @search="search" @update:model-value="choose" />
+    <MultiSelect :model-value="model" single remote :options="options" :label="label" :error="error" :hint="hint" :required="required" :placeholder="placeholder" @search="search" @open="open" @update:model-value="choose" />
 </template>

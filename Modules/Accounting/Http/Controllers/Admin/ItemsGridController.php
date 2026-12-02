@@ -18,7 +18,7 @@ use Modules\Accounting\Support\QuickCreate;
 use Modules\Accounting\Support\SalesServiceLine;
 use Modules\Accounting\Support\SelectOptions;
 use Modules\Items\Entities\Product;
-use Modules\Items\Enums\ItemType;
+use Modules\Items\Support\ItemSearch;
 use Modules\Items\Support\LinePriceContext;
 use Modules\Items\Support\PriceResolver;
 use Modules\Items\Support\ProductSearch;
@@ -40,11 +40,13 @@ class ItemsGridController extends Controller
             'flat' => ['nullable', 'boolean'],
         ]);
 
-        return response()->json(ItemsGrid::searchProducts((string) ($data['q'] ?? ''), $data['category_id'] ?? null, $request->boolean('flat')));
+        return response()->json($request->boolean('flat')
+            ? ItemsGrid::searchItems((string) ($data['q'] ?? ''))
+            : ItemsGrid::searchProducts((string) ($data['q'] ?? ''), $data['category_id'] ?? null));
     }
 
     /**
-     * شركات اسم الصنف المختار من البحث، وألوانه عند كل شركة.
+     * شركات اسم الصنف المختار من البحث، وأصنافه عند كل شركة.
      */
     public function choices(Request $request): JsonResponse
     {
@@ -191,7 +193,7 @@ class ItemsGridController extends Controller
     {
         $data = $request->validate(['q' => ['nullable', 'string', 'max:255']]);
 
-        return response()->json(SelectOptions::from(ProductSearch::options((string) ($data['q'] ?? ''), 25, itemType: ItemType::GOODS->value)));
+        return response()->json(ItemSearch::picker((string) ($data['q'] ?? ''), $request->query('group_id')));
     }
 
     /**

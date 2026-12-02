@@ -26,6 +26,7 @@ use Modules\Accounting\Support\SelectOptions;
 use Modules\Core\Support\AdminFilter;
 use Modules\Core\Support\RecordInfo;
 use Modules\Core\Support\UserCellData;
+use Modules\Items\Support\ItemSearch;
 
 /**
  * سند التسليم: يُختار طلب البيع فتظهر سطوره المتبقية مع الرصيد المتاح ومكان الصنف، ويُطبع
@@ -234,7 +235,7 @@ class DeliveryNoteController extends Controller
 
     public function products(Request $request): JsonResponse
     {
-        return response()->json(InventoryLines::search($request->string('q')->toString()));
+        return response()->json(ItemSearch::picker($request->string('q')->toString(), $request->query('group_id')));
     }
 
     /**

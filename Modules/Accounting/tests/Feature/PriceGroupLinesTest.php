@@ -133,26 +133,22 @@ class PriceGroupLinesTest extends TestCase
         // المقطع نفسه لا يُباع: ألوانه هي ما يُختار.
         $this->assertFalse($results->contains(fn (array $result) => $result['kind'] === 'item' && $result['id'] === $this->profile->id));
 
-        // المقطع بألوانه سطر واحد باسمه، ثم يُختار اللون (ItemNameChoices).
-        $name = collect($this->grid('products', ['q' => 'W45'])->json())->firstWhere('kind', 'name');
-        $this->assertSame('ثابت مجرين W45', $name['label']);
-        $colours = collect($this->grid('choices', ['product_id' => $name['id']])->json('companies'))->flatMap(fn (array $company) => $company['items']);
-        $this->assertSame([$this->whiteW45->id, $this->meshW45->id], $colours->pluck('id')->sort()->values()->all());
-        $this->assertSame('الوبين — أبيض', $colours->firstWhere('id', $this->whiteW45->id)['group_label']);
+        // صنف الوزن لا يُبحث عنه باسمه: يُختار من لونه وتصنيفه.
+        $this->assertSame([], $this->grid('products', ['q' => 'W45'])->json());
     }
 
     /**
-     * مواد أمر الانتاج تُبحث كاصناف طلبيات البيع والشراء: المقطع بألوانه، والاسم يحمل مجموعة اللون.
+     * أصناف أمر الانتاج تُبحث كاصناف طلبيات البيع والشراء: المجموعة ثم أصنافها الفرعية.
      */
     public function test_production_materials_are_searched_like_the_order_items(): void
     {
         $this->catalogue();
         $this->signIn(['Production Order Create']);
+        $search = fn (array $query) => collect($this->getJson(route('accounting.production-orders.materials', $query))->assertOk()->json());
 
-        $results = collect($this->getJson(route('accounting.production-orders.materials', ['q' => 'W45']))->assertOk()->json());
-
-        $this->assertSame([$this->whiteW45->id, $this->meshW45->id], $results->pluck('value')->sort()->values()->all());
-        $this->assertStringContainsString('الوبين — أبيض', $results->firstWhere('value', $this->whiteW45->id)['label']);
+        $this->assertSame([], $search(['q' => 'W45'])->all());
+        $this->assertSame([['group', $this->white->id]], $search(['q' => 'ابيض'])->map(fn (array $row) => [$row['kind'], $row['group_id']])->all());
+        $this->assertSame([$this->whiteW45->id], $search(['q' => 'W45', 'group_id' => $this->white->id])->pluck('value')->all());
     }
 
     public function test_inside_a_group_line_only_its_colour_is_offered(): void

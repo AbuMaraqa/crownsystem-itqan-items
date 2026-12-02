@@ -7,6 +7,12 @@ import Field from './Field.vue';
 export interface Option {
     value: string | number;
     label: string;
+    /** 'group': a price group to open, 'back': the way out of it (Support\ItemSearch::picker()). */
+    kind?: string;
+    group_id?: number;
+    items?: number;
+    /** It matches the whole typed code. */
+    exact?: boolean;
 }
 
 defineProps<{

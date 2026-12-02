@@ -22,7 +22,7 @@ use Modules\Accounting\Support\Quantity;
 use Modules\Accounting\Support\SelectOptions;
 use Modules\Accounting\Support\StatusBadge;
 use Modules\Items\Entities\Product;
-use Modules\Items\Support\ProductSearch;
+use Modules\Items\Support\ItemSearch;
 
 /**
  * بطاقة الصنف في المخزن: البحث بالاسم او بقارئ الباركود، الارصدة والحدود، الاماكن (تعيينها
@@ -63,9 +63,7 @@ class ItemStockCardController extends Controller
      */
     public function search(Request $request): JsonResponse
     {
-        $term = trim($request->string('q')->toString());
-
-        return response()->json($term === '' ? [] : SelectOptions::from(ProductSearch::options($term, 12, itemType: 'goods')));
+        return response()->json(ItemSearch::picker($request->string('q')->toString(), $request->query('group_id')));
     }
 
     /**
