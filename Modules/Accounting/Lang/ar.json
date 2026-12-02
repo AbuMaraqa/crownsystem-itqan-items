@@ -1613,7 +1613,6 @@
     "Unit cost cannot be negative.": "لا يمكن أن تكون تكلفة الوحدة سالبة.",
     "Enter the unit cost of :item: it has no purchase cost yet.": "أدخل تكلفة الوحدة للصنف :item، إذ لا توجد له تكلفة شراء بعد.",
     "Enter the cost per kg of :group.": "أدخل تكلفة الكغم لـ :group.",
-    "Enter the opening kg of :group.": "أدخل رصيد :group الافتتاحي بالكغم.",
     ":group is counted more than once.": "ورد :group في الجرد أكثر من مرة.",
     "The selected price group no longer exists.": "مجموعة السعر المختارة لم تعد موجودة.",
     "A line is either an item or a price group, not both.": "السطر إما صنف وإما مجموعة سعر، ولا يجمع بينهما.",

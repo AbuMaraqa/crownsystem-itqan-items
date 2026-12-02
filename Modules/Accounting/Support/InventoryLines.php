@@ -102,9 +102,25 @@ final class InventoryLines
             'levels' => (object) $stock->levels($productIds, $warehouseId),
             'placements' => (object) $stock->locations($productIds, $warehouseId),
             'primary' => (object) app(WarehouseLayoutService::class)->primaryLocationIds($productIds, $warehouseId),
-            // رصيد كيلو كل مجموعة سعر في المخزن وقيمته وعدد قطع ألوانها (StockLevelService::groupLevels).
-            'group_levels' => (object) $stock->groupLevels($groupIds, $warehouseId),
+            // رصيد كيلو كل مجموعة سعر في المخزن وعدد قطع ألوانها (StockLevelService::groupLevels)؛
+            // القيمة لمن يرى قيمة المخزون فقط.
+            'group_levels' => (object) self::withoutValueUnlessAllowed($stock->groupLevels($groupIds, $warehouseId)),
         ];
+    }
+
+    /**
+     * يخفي قيمة المخزون (value = null) عمّن لا يملك «Stock Value View».
+     *
+     * @param  array<int, array<string, mixed>>  $levels
+     * @return array<int, array<string, mixed>>
+     */
+    private static function withoutValueUnlessAllowed(array $levels): array
+    {
+        if (auth()->user()?->can('Stock Value View')) {
+            return $levels;
+        }
+
+        return array_map(fn (array $level) => ['value' => null] + $level, $levels);
     }
 
     /**

@@ -112,14 +112,38 @@ trait PostsInventoryJournal
     }
 
     /**
-     * وزن مستند مخزن (تسوية، تحويل): كيلو سطور مجموعات السعر ووزن الاصناف الاخرى؛ وزن ألوان
-     * المقاطع محسوب للمعلومة فقط فلا يُجمع مرتين مع كيلو مجموعتها.
+     * وزن مستند مخزن (تسوية، تحويل): كيلو سطور مجموعات السعر ووزن الاصناف الاخرى. وزن لون مقطع
+     * محسوب يُترك فقط اذا كان في المستند سطر كيلو مجموعته، فلا يُجمع مرتين؛ مستند قطع بلا سطر كيلو
+     * يأخذ وزنها المحسوب. category_finish_id في سطر الكيلو، و colour_group (مجموعة اللون) في سطر لون مقطع.
      *
-     * @param  array<int, array{weight: float|int|string, is_colour: bool}>  $items
+     * @param  array<int, array{weight: float|int|string, category_finish_id: ?int, colour_group: ?int}>  $items
      */
     protected function documentWeight(array $items): float
     {
-        return round(array_sum(array_map(fn (array $item) => $item['is_colour'] ? 0.0 : (float) $item['weight'], $items)), 4);
+        $kgRows = array_flip(array_filter(array_map(fn (array $item) => $item['category_finish_id'] ?? null, $items)));
+
+        return round(array_sum(array_map(
+            fn (array $item) => isset($item['colour_group']) && isset($kgRows[$item['colour_group']]) ? 0.0 : (float) $item['weight'],
+            $items,
+        )), 4);
+    }
+
+    /**
+     * وزن مستند مرحَّل من سطوره المحفوظة (product_id / category_finish_id / weight)، بقاعدة
+     * documentWeight وباستعلام واحد لألوان المقاطع.
+     *
+     * @param  iterable<int, Model>  $lines
+     */
+    protected function documentWeightOfLines(iterable $lines): float
+    {
+        $lines = collect($lines);
+        $colours = app(StockLedgerService::class)->groupPieces($lines->pluck('product_id')->all());
+
+        return $this->documentWeight($lines->map(fn (Model $line) => [
+            'weight' => (float) $line->weight,
+            'category_finish_id' => $line->product_id ? null : ($line->category_finish_id ? (int) $line->category_finish_id : null),
+            'colour_group' => $line->product_id ? ($colours[(int) $line->product_id] ?? null) : null,
+        ])->all());
     }
 
     protected function decimal(mixed $value, float $default = 0, int $scale = 4): float
