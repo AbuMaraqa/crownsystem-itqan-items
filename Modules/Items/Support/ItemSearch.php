@@ -168,31 +168,35 @@ final class ItemSearch
     /**
      * الأصناف بالكمية، ثم أصناف الوزن التي لا مجموعة لها.
      *
+     * المطابقة الجزئية تمر على الفهرس كله، فلا تُجرَّب الا اذا لم تطابق الكلمات شيئاً: اسم صنف وزن
+     * لا يُعرض، ولا يُستبدل بما يشبهه من أصناف الكمية.
+     *
      * @param  array<int, int>|null  $categoryIds
      * @return array<int, string>
      */
     private static function items(string $term, ?array $categoryIds, int $limit, bool $hasGroups): array
     {
-        $quantity = self::ids($term, 'simple', $categoryIds, $limit, $hasGroups);
-        $weight = self::ungrouped(self::ids($term, 'weight', $categoryIds, 60, $hasGroups));
+        $quantity = self::ids($term, 'simple', $categoryIds, $limit);
+        $weight = self::ids($term, 'weight', $categoryIds, 60);
 
-        return ProductSearch::labels([...$quantity, ...array_slice($weight, 0, self::UNGROUPED_LIMIT)]);
+        if ($quantity === [] && $weight === [] && ! $hasGroups) {
+            $quantity = self::ids($term, 'simple', $categoryIds, $limit, wordsOnly: false);
+        }
+
+        return ProductSearch::labels([...$quantity, ...array_slice(self::ungrouped($weight), 0, self::UNGROUPED_LIMIT)]);
     }
 
     /**
      * @param  array<int, int>|null  $categoryIds
      * @return array<int, int>
      */
-    private static function ids(string $term, string $pricingType, ?array $categoryIds, int $limit, bool $hasGroups): array
+    private static function ids(string $term, string $pricingType, ?array $categoryIds, int $limit, bool $wordsOnly = true): array
     {
         if ($term === '') {
             return $categoryIds === null ? [] : CategorySearch::productIds($categoryIds, $limit, $pricingType);
         }
 
-        $result = ProductSearch::find($term, $limit, new SearchFilters(pricingType: $pricingType, categoryIds: $categoryIds, itemType: ItemType::GOODS->value));
-
-        // ما طابق بعض الكلمات فقط لا يُعرض مع مجموعات طابقتها كلها.
-        return $hasGroups && $result->approximate ? [] : $result->ids;
+        return ProductSearch::find($term, $limit, new SearchFilters(pricingType: $pricingType, categoryIds: $categoryIds, itemType: ItemType::GOODS->value), $wordsOnly)->ids;
     }
 
     /**

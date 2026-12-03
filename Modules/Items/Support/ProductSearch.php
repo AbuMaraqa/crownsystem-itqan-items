@@ -201,8 +201,10 @@ class ProductSearch
      *
      * المحاولات من الاسرع والادق: الكلمات، ثم النص بعد تصحيح لغة لوحة المفاتيح،
      * ثم الكلمات وسط الكلمات (يمر على الفهرس كله)، ثم ما طابق بعض الكلمات.
+     *
+     * @param  bool  $wordsOnly  المحاولتان الاوليان فقط، بلا ما يمر على الفهرس كله
      */
-    public static function find(?string $search, int $limit = 50, ?SearchFilters $filters = null): SearchResult
+    public static function find(?string $search, int $limit = 50, ?SearchFilters $filters = null, bool $wordsOnly = false): SearchResult
     {
         $query = SearchQuery::from($search);
         $filters ??= new SearchFilters;
@@ -224,6 +226,10 @@ class ProductSearch
             if (! $corrected->isEmpty()) {
                 return $corrected->correctedFrom($query->raw);
             }
+        }
+
+        if ($wordsOnly) {
+            return $result;
         }
 
         $result = self::run($query, MatchMode::Contains, $limit, $filters);

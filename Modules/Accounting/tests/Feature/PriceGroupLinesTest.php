@@ -79,7 +79,8 @@ class PriceGroupLinesTest extends TestCase
         $this->profile = $this->product('ثابت مجرين W45', ['pricing_type' => 'weight', 'weight_per_meter' => 1.25, 'length' => 6.5]);
         $this->whiteW45 = $this->product('ثابت مجرين W45 - أبيض', ['pricing_type' => 'weight', 'weight_per_meter' => 1.25, 'length' => 6.5, 'parent_id' => $this->profile->id, 'category_finish_id' => $this->white->id, 'finish_id' => $this->white->finish_id]);
         $this->meshW45 = $this->product('ثابت مجرين W45 - ميش', ['pricing_type' => 'weight', 'weight_per_meter' => 1.25, 'length' => 6.5, 'parent_id' => $this->profile->id, 'category_finish_id' => $this->mesh->id, 'finish_id' => $this->mesh->finish_id]);
-        $this->handle = $this->product('مقبض الوبين', ['pricing_type' => 'simple', 'base_price' => 7]);
+        // يبدأ بكلمة البحث: فهرس FULLTEXT لا يرى صفوف الاختبار قبل اعتمادها، وبداية الاسم لا تحتاجه.
+        $this->handle = $this->product('الوبين مقبض', ['pricing_type' => 'simple', 'base_price' => 7]);
 
         $cash = PriceList::create(['name' => 'نقدي', 'is_active' => true, 'sort_order' => 1]);
         CategoryFinishPrice::create(['category_finish_id' => $this->white->id, 'price_list_id' => $cash->id, 'sell_price' => '20', 'buy_price' => '15']);
