@@ -183,9 +183,9 @@ export interface SearchResult {
     id: number;
     label: string;
     /**
-     * `group`: a price group (category × colour), the id is the group's.
+     * `group`: a price group (category × colour), the id is the group's; picked, only its sub-items are searched inside it.
      * `category`: a category; picked, it becomes a group header and its items are added under it.
-     * `name`: an item name with several choices; picked, its companies are offered, then the colours.
+     * `name`: the name of several quantity items; picked, its companies are offered.
      * `company`: a company of the picked name; the id is its place in ItemNameChoices.companies.
      */
     kind?: 'item' | 'group' | 'category' | 'name' | 'company';
@@ -193,9 +193,9 @@ export interface SearchResult {
     companies?: number;
     /** A name or a company: how many items it leads to. */
     choices?: number;
-    /** A choice of a picked name: its colour (empty when it has none) and its code. */
-    colour?: string;
+    /** A price group: its colour's number, and how many sub-items it has. */
     code?: string;
+    items?: number;
     /** A colour variation: the group line it goes into. */
     group_label?: string | null;
     barcode?: string | null;

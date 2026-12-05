@@ -17,7 +17,7 @@ use Modules\Accounting\Enums\LocationDirection;
 use Modules\Accounting\Services\WarehouseLayoutService;
 use Modules\Accounting\Support\Quantity;
 use Modules\Accounting\Support\SelectOptions;
-use Modules\Items\Support\ProductSearch;
+use Modules\Items\Support\ItemSearch;
 
 /**
  * خريطة المخزن كما هي على الارض: الممرات (الحروف على الجسور) × ارقام المواقع (على الاعمدة).
@@ -97,9 +97,7 @@ class WarehouseLayoutController extends Controller
 
     public function products(Request $request): JsonResponse
     {
-        $term = trim($request->string('q')->toString());
-
-        return response()->json($term === '' ? [] : SelectOptions::from(ProductSearch::options($term, 10, itemType: 'goods')));
+        return response()->json(ItemSearch::picker($request->string('q')->toString(), $request->query('group_id')));
     }
 
     /**

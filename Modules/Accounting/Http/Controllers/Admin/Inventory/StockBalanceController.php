@@ -106,6 +106,6 @@ class StockBalanceController extends Controller
     {
         $term = trim($request->string('q')->toString());
 
-        return response()->json($term === '' ? [] : SelectOptions::from(PriceGroupSearch::options($term, 40)));
+        return response()->json($term === '' ? [] : SelectOptions::from(PriceGroupSearch::options($term, 200)));
     }
 }

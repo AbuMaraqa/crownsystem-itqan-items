@@ -25,6 +25,7 @@ use Modules\Accounting\Support\InventoryLines;
 use Modules\Accounting\Support\Number;
 use Modules\Accounting\Support\SelectOptions;
 use Modules\Core\Support\AdminFilter;
+use Modules\Items\Support\ItemSearch;
 use Modules\Items\Support\PriceGroupSearch;
 
 /**
@@ -224,7 +225,7 @@ class StockTransferController extends Controller
 
     public function products(Request $request): JsonResponse
     {
-        return response()->json(InventoryLines::search($request->string('q')->toString()));
+        return response()->json(ItemSearch::picker($request->string('q')->toString(), $request->query('group_id')));
     }
 
     /**
@@ -261,7 +262,7 @@ class StockTransferController extends Controller
     {
         $term = trim($request->string('q')->toString());
 
-        return response()->json($term === '' ? [] : SelectOptions::from(PriceGroupSearch::options($term, 10)));
+        return response()->json($term === '' ? [] : SelectOptions::from(PriceGroupSearch::options($term, 200)));
     }
 
     private function find(int $id): StockTransfer

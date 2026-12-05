@@ -7,15 +7,14 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Modules\Core\Support\Search\TextNormalizer;
 use Modules\Items\Entities\Category;
-use Modules\Items\Entities\CategoryFinish;
 use Modules\Items\Entities\Product;
 use Modules\Items\Enums\ItemType;
 use Modules\Items\Support\CategorySearch;
 use Modules\Items\Support\ProductSearch;
 
 /**
- * اختيار الصنف في المستندات بالاسم مرة واحدة: الاسم نفسه عند عدة شركات («سنة منخل K3400» عند
- * الوبين وسبير وكليل) سطر واحد في البحث، ثم تُختار الشركة، ثم اللون.
+ * اختيار الصنف بالكمية في المستندات بالاسم مرة واحدة: الاسم نفسه عند عدة شركات («مقبض» عند الوبين
+ * وسبير وكليل) سطر واحد في البحث، ثم تُختار الشركة. صنف الوزن يُختار من لونه وتصنيفه (ItemSearch).
  *
  * الشركة هي تصنيف الصنف تحت التصنيف الأعلى (ألمنيوم ← الوبين)، ولو كان الصنف في فرع تحتها.
  */
@@ -31,22 +30,24 @@ final class ItemNameChoices
     {
         $names = Product::query()->with('translations')->whereIn('id', array_keys($options))->get()
             ->mapWithKeys(fn (Product $product): array => [(int) $product->id => (string) $product->name]);
-        $choices = self::byName($names->unique()->values()->all(), $categoryId);
+        $quantity = Product::query()->whereIn('id', array_keys($options))->where('pricing_type', 'simple')->pluck('id')->flip();
+        $choices = self::byName($names->intersectByKeys($quantity)->unique()->values()->all(), $categoryId);
         $results = [];
 
         foreach (array_keys($options) as $id) {
             $name = $names[$id] ?? null;
-            $key = self::key((string) $name);
+            // صنف الوزن الذي لا مجموعة له يُختار بعينه.
+            $key = isset($quantity[$id]) ? self::key((string) $name) : 'item-'.$id;
 
             if ($name === null || isset($results[$key])) {
                 continue;
             }
 
-            $companies = $choices[$key] ?? [];
-            $items = array_merge(...array_column($companies, 'items')) ?: [['id' => $id, 'label' => $options[$id], 'group_label' => null]];
+            $companies = isset($quantity[$id]) ? ($choices[$key] ?? []) : [];
+            $items = array_merge(...array_column($companies, 'items')) ?: [['id' => $id, 'label' => $options[$id]]];
 
             $results[$key] = count($items) === 1
-                ? ['id' => $items[0]['id'], 'label' => $items[0]['label'], 'kind' => 'item', 'group_label' => $items[0]['group_label']]
+                ? ['id' => $items[0]['id'], 'label' => $items[0]['label'], 'kind' => 'item', 'group_label' => null]
                 : ['id' => $id, 'label' => $name, 'kind' => 'name', 'group_label' => null, 'companies' => count($companies), 'choices' => count($items)];
 
             if (count($results) === $limit) {
@@ -58,7 +59,7 @@ final class ItemNameChoices
     }
 
     /**
-     * شركات اسم الصنف وألوانه عند كل شركة. company: موضع الشركة المكتوبة في نص البحث، او null.
+     * شركات اسم الصنف وأصنافه عند كل شركة. company: موضع الشركة المكتوبة في نص البحث، او null.
      *
      * @return array{label: string, companies: list<array<string, mixed>>, company: ?int}
      */
@@ -85,28 +86,17 @@ final class ItemNameChoices
             ->with(['translations', 'categories'])
             ->whereNull('parent_id')
             ->where('item_type', '!=', ItemType::SERVICE->value)
+            ->where('pricing_type', 'simple')
             ->whereKey(self::idsNamed($names))
             ->when(filled($categoryId), fn (Builder $query) => $query->whereHas('categories', fn (Builder $query) => $query->whereKey(CategorySearch::withDescendantIds([$categoryId]))))
             ->catalogOrder()
             ->get();
-        $colours = Product::query()
-            ->whereIn('parent_id', $products->modelKeys())
-            ->whereNotNull('category_finish_id')
-            ->where('is_active', 1)
-            ->catalogOrder()
-            ->get()
-            ->groupBy('parent_id');
-        $groups = CategoryFinish::query()
-            ->with(['category.translations', 'finish'])
-            ->whereIn('id', $colours->flatten()->concat($products)->pluck('category_finish_id')->filter()->unique()->all())
-            ->get()
-            ->keyBy('id');
-        $labels = ProductSearch::labels([...$colours->flatten()->pluck('id')->all(), ...$products->modelKeys()]);
+        $labels = ProductSearch::labels($products->modelKeys());
         $companyOf = self::companies($products->flatMap(fn (Product $product) => $product->categories->pluck('id'))->unique()->all());
 
         return $products
             ->groupBy(fn (Product $product): string => self::key((string) $product->name))
-            ->map(function (Collection $sameName) use ($colours, $groups, $labels, $companyOf): array {
+            ->map(function (Collection $sameName) use ($labels, $companyOf): array {
                 // الصنف الموقوف لا يُعرض، الا اذا كان كل ما بهذا الاسم موقوفاً.
                 $active = $sameName->filter(fn (Product $product): bool => (int) $product->is_active !== 0);
 
@@ -115,13 +105,12 @@ final class ItemNameChoices
                     ->map(fn (Collection $items, int $companyId): array => [
                         'id' => $companyId,
                         'label' => $companyOf[(int) $items->first()->categories->first()?->id]['label'] ?? __('No company'),
-                        'items' => $items
-                            ->flatMap(fn (Product $product): array => ($colours[$product->id] ?? collect([$product]))
-                                ->map(fn (Product $item): array => self::item($item, $product, $groups, $labels))
-                                ->all())
-                            ->sortBy([['colour', 'asc'], ['code', 'asc']])
-                            ->values()
-                            ->all(),
+                        'items' => $items->map(fn (Product $product): array => [
+                            'id' => (int) $product->id,
+                            'kind' => 'item',
+                            'label' => $labels[(int) $product->id] ?? (string) $product->name,
+                            'group_label' => null,
+                        ])->values()->all(),
                     ])
                     ->sortBy('label')
                     ->values()
@@ -147,25 +136,6 @@ final class ItemNameChoices
             ->unique()
             ->values()
             ->all();
-    }
-
-    /**
-     * @param  Collection<int, CategoryFinish>  $groups
-     * @param  array<int, string>  $labels
-     * @return array<string, mixed>
-     */
-    private static function item(Product $item, Product $parent, Collection $groups, array $labels): array
-    {
-        $group = $item->category_finish_id ? $groups->get($item->category_finish_id) : null;
-
-        return [
-            'id' => (int) $item->id,
-            'kind' => 'item',
-            'label' => $labels[(int) $item->id] ?? (string) $item->id,
-            'colour' => (string) $group?->labelFor($parent->categories->pluck('id')->all()),
-            'code' => (string) $item->sku,
-            'group_label' => $group?->label(),
-        ];
     }
 
     /**

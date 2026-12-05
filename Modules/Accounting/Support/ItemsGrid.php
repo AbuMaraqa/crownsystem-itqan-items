@@ -6,7 +6,6 @@ use Closure;
 use DomainException;
 use Modules\Accounting\Entities\StockBalance;
 use Modules\Accounting\Services\StockLedgerService;
-use Modules\Core\Support\Search\TextNormalizer;
 use Modules\Items\Entities\Category;
 use Modules\Items\Entities\CategoryFinish;
 use Modules\Items\Entities\Product;
@@ -14,6 +13,7 @@ use Modules\Items\Entities\ProductAccessory;
 use Modules\Items\Enums\ItemType;
 use Modules\Items\Support\BarcodeResolver;
 use Modules\Items\Support\CategorySearch;
+use Modules\Items\Support\ItemSearch;
 use Modules\Items\Support\KgPriceResolver;
 use Modules\Items\Support\LinePriceContext;
 use Modules\Items\Support\PriceGroupSearch;
@@ -56,91 +56,40 @@ final class ItemsGrid
     }
 
     /**
-     * بحث خانة الصنف: المعرف والاسم فقط، والتفاصيل تُجلب عند الاختيار. الخدمات لها قسمها.
+     * بحث خانة الصنف بطريقة ItemSearch: المعرف والاسم فقط، والتفاصيل تُجلب عند الاختيار.
      *
-     * - التصنيفات المطابقة اولاً، كما في النظام القديم: التصنيف يصير رأس مجموعة تُضاف اصنافه تحته.
-     * - ثم مجموعات السعر (التصنيف × اللون): تصير سطراً رئيسياً بالكيلو قطعه ألوان مقاطعه.
-     * - ثم الاصناف بالاسم مرة واحدة (ItemNameChoices): تُختار الشركة ثم اللون. ومن كتب رقم الصنف او
-     *   باركوده يجد الصنف نفسه مباشرة. $flat: الاصناف بلا جمع بالاسم (الصنف المصدر للقطعة).
-     * - داخل صف مجموعة تصنيف قديم يقتصر البحث على اصناف التصنيف وفروعه.
+     * - المجموعات (التصنيف × اللون) باللون او رقمه او التصنيف: تصير سطراً رئيسياً بالكيلو، ويُبحث
+     *   داخله عن أصنافها الفرعية فقط.
+     * - ثم التصنيفات بالكمية: التصنيف يصير رأس مجموعة تُضاف اصنافه تحته.
+     * - ثم الاصناف بالكمية، الاسم مرة واحدة ثم تُختار الشركة (ItemNameChoices). ومن كتب رقم الصنف او
+     *   باركوده كاملاً يجد الصنف نفسه، ولو كان بالوزن.
+     * - داخل رأس تصنيف يقتصر البحث على مجموعات التصنيف وفروعه واصنافها. وبلا نص تُعرض كلها.
      *
-     * @return array<int, array{id: int, label: string, kind: 'category'|'group'|'item'|'name', group_label: ?string}>
-     */
-    public static function searchProducts(string $term, mixed $categoryId = null, bool $flat = false): array
-    {
-        $categories = filled($categoryId) || trim($term) === '' ? [] : CategorySearch::options($term, 5);
-        $groups = filled($categoryId) ? [] : PriceGroupSearch::options($term, 8);
-        $results = [];
-
-        foreach ($categories as $id => $label) {
-            $results[] = ['id' => (int) $id, 'label' => $label, 'kind' => 'category', 'group_label' => null];
-        }
-
-        foreach ($groups as $groupId => $label) {
-            $results[] = ['id' => (int) $groupId, 'label' => $label, 'kind' => 'group', 'group_label' => null];
-        }
-
-        return [...$results, ...($flat ? self::searchItems($term, $categoryId) : self::searchNames($term, $categoryId))];
-    }
-
-    /**
      * @return list<array<string, mixed>>
      */
-    private static function searchNames(string $term, mixed $categoryId): array
+    public static function searchProducts(string $term, mixed $categoryId = null): array
     {
+        $inside = filled($categoryId) ? CategorySearch::withDescendantIds([$categoryId]) : null;
         // مرشحون اكثر من المعروض: الاسم الواحد يجمع اصنافاً كثيرة.
-        $options = self::goodsOptions($term, $categoryId, 60);
-        $coded = self::codeMatches(array_keys($options), $term);
+        $found = ItemSearch::find($term, $inside, 60);
+        $categories = $inside !== null || trim($term) === '' || $found['codes'] !== [] ? [] : CategorySearch::options($term, 5, 'simple');
 
-        return $coded !== []
-            ? self::itemRows(array_intersect_key($options, array_flip($coded)))
-            : ItemNameChoices::results($options, $categoryId);
+        return [
+            ...self::itemRows($found['codes']),
+            ...array_map(fn (array $group): array => [...$group, 'kind' => 'group', 'group_label' => null], $found['groups']),
+            ...array_map(fn (int $id, string $label): array => ['id' => $id, 'label' => $label, 'kind' => 'category', 'group_label' => null], array_keys($categories), array_values($categories)),
+            ...ItemNameChoices::results($found['items'], $categoryId),
+        ];
     }
 
     /**
-     * ما يبدأ رقمه او باركوده بنص البحث: المستخدم يقصد صنفاً بعينه لا اسماً.
-     *
-     * @param  list<int>  $ids
-     * @return list<int>
-     */
-    private static function codeMatches(array $ids, string $term): array
-    {
-        $term = trim($term);
-
-        if ($ids === [] || preg_match('/\d{4}/', $term) !== 1) {
-            return [];
-        }
-
-        $starts = fn (?string $code): bool => filled($code) && str_starts_with(mb_strtolower($code), mb_strtolower($term));
-
-        return Product::query()->whereIn('id', $ids)->get(['id', 'sku', 'barcode'])
-            ->filter(fn (Product $product): bool => $starts($product->sku) || $starts($product->barcode))
-            ->modelKeys();
-    }
-
-    /**
-     * اصناف البضاعة كما يختارها المستخدم في المستندات (وفي مواد أمر الانتاج): مقطع الوزن الذي له
-     * ألوان تحل محله ألوانه مع اسم مجموعتها، والصنف الفرعي القديم مع اسم صنفه الرئيسي.
+     * كل اصناف البضاعة واحداً واحداً (الصنف المصدر للقطعة): مقطع الوزن الذي له ألوان تحل محله ألوانه.
      *
      * @return list<array{id: int, label: string, kind: 'item', group_label: ?string}>
      */
-    public static function searchItems(string $term, mixed $categoryId = null): array
+    public static function searchItems(string $term): array
     {
-        return self::itemRows(self::goodsOptions($term, $categoryId, 25));
-    }
-
-    /**
-     * @return array<int, string>
-     */
-    private static function goodsOptions(string $term, mixed $categoryId, int $limit): array
-    {
-        $options = filled($categoryId)
-            ? CategorySearch::productOptions($categoryId, $term, $limit)
-            : ProductSearch::options($term, $limit, itemType: ItemType::GOODS->value);
-
-        $serviceIds = Product::query()->whereIn('id', array_keys($options))->where('item_type', ItemType::SERVICE->value)->pluck('id')->all();
-
-        return array_diff_key($options, array_flip($serviceIds));
+        return self::itemRows(ProductSearch::options($term, 25, itemType: ItemType::GOODS->value));
     }
 
     /**
@@ -149,49 +98,7 @@ final class ItemsGrid
      */
     private static function itemRows(array $options): array
     {
-        $colours = self::colourVariations(array_keys($options));
-        // الصنف الفرعي القديم يظهر مع اسم صنفه الرئيسي لانه سيُضاف داخله.
-        $results = [];
-
-        foreach ($options as $productId => $label) {
-            foreach ($colours[$productId] ?? [[$productId, $label, null]] as [$id, $itemLabel, $groupLabel]) {
-                $results[] = ['id' => (int) $id, 'label' => $itemLabel, 'kind' => 'item', 'group_label' => $groupLabel];
-            }
-        }
-
-        return $results;
-    }
-
-    /**
-     * ألوان مقاطع الوزن (متغيّراتها ذات مجموعة السعر) المفعّلة، لكل مقطع: [معرّف، اسم، اسم المجموعة].
-     *
-     * @param  array<int, int|string>  $productIds
-     * @return array<int, list<array{0: int, 1: string, 2: string}>>
-     */
-    private static function colourVariations(array $productIds): array
-    {
-        if ($productIds === []) {
-            return [];
-        }
-
-        $variations = Product::query()
-            ->select(['id', 'parent_id', 'category_finish_id'])
-            ->whereIn('parent_id', $productIds)
-            ->whereNotNull('category_finish_id')
-            ->where('is_active', 1)
-            ->catalogOrder()
-            ->get();
-        $labels = ProductSearch::labels($variations->modelKeys());
-        $groups = PriceGroupSearch::labels($variations->pluck('category_finish_id')->unique()->all());
-
-        return $variations
-            ->groupBy('parent_id')
-            ->map(fn ($rows) => $rows->map(fn (Product $variation) => [
-                (int) $variation->id,
-                $labels[$variation->id] ?? (string) $variation->id,
-                $groups[$variation->category_finish_id] ?? '',
-            ])->values()->all())
-            ->all();
+        return array_map(fn (array $item): array => [...$item, 'kind' => 'item'], ItemSearch::expand($options));
     }
 
     /**
@@ -272,9 +179,9 @@ final class ItemsGrid
      */
     public static function searchPieceOutputs(mixed $sourceProductId, string $term, mixed $groupId = null): array
     {
-        // داخل سطر مجموعة سعر: مقاطع التصنيف الموجودة بهذا اللون فقط.
+        // داخل سطر مجموعة سعر: أصنافها الفرعية فقط.
         if (blank($sourceProductId) && filled($groupId)) {
-            return self::optionResults(self::groupVariationOptions((int) $groupId, $term));
+            return self::optionResults(PriceGroupSearch::members((int) $groupId, $term));
         }
 
         if (blank($sourceProductId)) {
@@ -289,28 +196,6 @@ final class ItemsGrid
         }
 
         return self::optionResults(array_slice($options, 0, 25, true));
-    }
-
-    /**
-     * ألوان مجموعة السعر (متغيّرات مقاطعها) المفعّلة، مطابقة لكل كلمات البحث في الاسم او الرقم او الباركود.
-     *
-     * @return array<int, string>
-     */
-    private static function groupVariationOptions(int $groupId, string $term, int $limit = 25): array
-    {
-        $ids = Product::query()->where('category_finish_id', $groupId)->where('is_active', 1)->whereNotNull('parent_id')->catalogOrder()->pluck('id')->all();
-        $labels = ProductSearch::labels($ids);
-        $words = TextNormalizer::words($term);
-
-        if ($words !== []) {
-            $labels = array_filter($labels, function (string $label) use ($words): bool {
-                $text = TextNormalizer::normalize($label);
-
-                return collect($words)->every(fn (string $word): bool => str_contains($text, $word));
-            });
-        }
-
-        return array_slice($labels, 0, $limit, true);
     }
 
     /**
@@ -413,11 +298,11 @@ final class ItemsGrid
         $labels = ProductSearch::labels($ids);
 
         return [
-            'matches' => $resolved->map(fn (ResolvedBarcode $match): array => [
-                'id' => (int) $match->product->id,
-                'label' => $labels[(int) $match->product->id] ?? $match->product->name,
-                'pack_quantity' => $match->packQuantity,
-            ])->all(),
+            // المقطع الذي له ألوان لا يدخل سطراً: تُختار ألوانه.
+            'matches' => $resolved->flatMap(fn (ResolvedBarcode $match): array => array_map(
+                fn (array $item): array => ['id' => $item['id'], 'label' => $item['label'], 'pack_quantity' => $match->packQuantity],
+                ItemSearch::expand([(int) $match->product->id => $labels[(int) $match->product->id] ?? (string) $match->product->name]),
+            ))->unique('id')->values()->all(),
             'add_url' => $ids === [] && auth()->user()?->can('Product Create') ? route('products.add') : null,
         ];
     }

@@ -36,6 +36,7 @@ use Modules\Core\Support\RecordInfo;
 use Modules\Core\Support\UserCellData;
 use Modules\Items\Enums\ServiceCostSource;
 use Modules\Items\Enums\ServicePricingBasis;
+use Modules\Items\Support\ItemSearch;
 use Modules\Items\Support\PriceGroupSearch;
 use Modules\Items\Support\ProductSearch;
 use Spatie\QueryBuilder\AllowedFilter;
@@ -273,13 +274,7 @@ class ProductionOrderController extends Controller
      */
     public function materials(Request $request): JsonResponse
     {
-        // كاصناف طلبيات البيع والشراء: المقطع بألوانه، مع مجموعة اللون.
-        return response()->json(collect(ItemsGrid::searchItems($request->string('q')->toString()))
-            ->map(fn (array $item): array => [
-                'value' => $item['id'],
-                'label' => $item['label'].(filled($item['group_label']) ? ' · '.$item['group_label'] : ''),
-            ])
-            ->all());
+        return response()->json(ItemSearch::picker($request->string('q')->toString(), $request->query('group_id')));
     }
 
     public function services(Request $request): JsonResponse

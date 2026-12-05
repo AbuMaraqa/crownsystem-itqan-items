@@ -79,7 +79,8 @@ class PriceGroupLinesTest extends TestCase
         $this->profile = $this->product('ثابت مجرين W45', ['pricing_type' => 'weight', 'weight_per_meter' => 1.25, 'length' => 6.5]);
         $this->whiteW45 = $this->product('ثابت مجرين W45 - أبيض', ['pricing_type' => 'weight', 'weight_per_meter' => 1.25, 'length' => 6.5, 'parent_id' => $this->profile->id, 'category_finish_id' => $this->white->id, 'finish_id' => $this->white->finish_id]);
         $this->meshW45 = $this->product('ثابت مجرين W45 - ميش', ['pricing_type' => 'weight', 'weight_per_meter' => 1.25, 'length' => 6.5, 'parent_id' => $this->profile->id, 'category_finish_id' => $this->mesh->id, 'finish_id' => $this->mesh->finish_id]);
-        $this->handle = $this->product('مقبض الوبين', ['pricing_type' => 'simple', 'base_price' => 7]);
+        // يبدأ بكلمة البحث: فهرس FULLTEXT لا يرى صفوف الاختبار قبل اعتمادها، وبداية الاسم لا تحتاجه.
+        $this->handle = $this->product('الوبين مقبض', ['pricing_type' => 'simple', 'base_price' => 7]);
 
         $cash = PriceList::create(['name' => 'نقدي', 'is_active' => true, 'sort_order' => 1]);
         CategoryFinishPrice::create(['category_finish_id' => $this->white->id, 'price_list_id' => $cash->id, 'sell_price' => '20', 'buy_price' => '15']);
@@ -133,26 +134,22 @@ class PriceGroupLinesTest extends TestCase
         // المقطع نفسه لا يُباع: ألوانه هي ما يُختار.
         $this->assertFalse($results->contains(fn (array $result) => $result['kind'] === 'item' && $result['id'] === $this->profile->id));
 
-        // المقطع بألوانه سطر واحد باسمه، ثم يُختار اللون (ItemNameChoices).
-        $name = collect($this->grid('products', ['q' => 'W45'])->json())->firstWhere('kind', 'name');
-        $this->assertSame('ثابت مجرين W45', $name['label']);
-        $colours = collect($this->grid('choices', ['product_id' => $name['id']])->json('companies'))->flatMap(fn (array $company) => $company['items']);
-        $this->assertSame([$this->whiteW45->id, $this->meshW45->id], $colours->pluck('id')->sort()->values()->all());
-        $this->assertSame('الوبين — أبيض', $colours->firstWhere('id', $this->whiteW45->id)['group_label']);
+        // صنف الوزن لا يُبحث عنه باسمه: يُختار من لونه وتصنيفه.
+        $this->assertSame([], $this->grid('products', ['q' => 'W45'])->json());
     }
 
     /**
-     * مواد أمر الانتاج تُبحث كاصناف طلبيات البيع والشراء: المقطع بألوانه، والاسم يحمل مجموعة اللون.
+     * أصناف أمر الانتاج تُبحث كاصناف طلبيات البيع والشراء: المجموعة ثم أصنافها الفرعية.
      */
     public function test_production_materials_are_searched_like_the_order_items(): void
     {
         $this->catalogue();
         $this->signIn(['Production Order Create']);
+        $search = fn (array $query) => collect($this->getJson(route('accounting.production-orders.materials', $query))->assertOk()->json());
 
-        $results = collect($this->getJson(route('accounting.production-orders.materials', ['q' => 'W45']))->assertOk()->json());
-
-        $this->assertSame([$this->whiteW45->id, $this->meshW45->id], $results->pluck('value')->sort()->values()->all());
-        $this->assertStringContainsString('الوبين — أبيض', $results->firstWhere('value', $this->whiteW45->id)['label']);
+        $this->assertSame([], $search(['q' => 'W45'])->all());
+        $this->assertSame([['group', $this->white->id]], $search(['q' => 'ابيض'])->map(fn (array $row) => [$row['kind'], $row['group_id']])->all());
+        $this->assertSame([$this->whiteW45->id], $search(['q' => 'W45', 'group_id' => $this->white->id])->pluck('value')->all());
     }
 
     public function test_inside_a_group_line_only_its_colour_is_offered(): void

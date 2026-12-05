@@ -8,16 +8,14 @@ use Mcamara\LaravelLocalization\Middleware\LaravelLocalizationRedirectFilter;
 use Mcamara\LaravelLocalization\Middleware\LocaleSessionRedirect;
 use Modules\Core\Entities\User;
 use Modules\Items\Entities\Category;
-use Modules\Items\Entities\CategoryFinish;
-use Modules\Items\Entities\Finish;
 use Modules\Items\Entities\Product;
 use Modules\Items\Support\Search\ItemsSearchIndex;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
 /**
- * بحث الصنف في المستندات بالاسم مرة واحدة: الاسم المتكرر عند عدة شركات سطر واحد، ثم تُختار
- * الشركة (تصنيف الصنف تحت التصنيف الأعلى)، ثم اللون.
+ * بحث الصنف بالكمية في المستندات بالاسم مرة واحدة: الاسم المتكرر عند عدة شركات سطر واحد، ثم تُختار
+ * الشركة (تصنيف الصنف تحت التصنيف الأعلى). صنف الوزن في ColourFirstSearchTest.
  */
 class ItemsGridNameSearchTest extends TestCase
 {
@@ -52,7 +50,7 @@ class ItemsGridNameSearchTest extends TestCase
 
     private function product(string $name, Category $category, array $attributes = []): Product
     {
-        $product = new Product(['slug' => 'p-'.Str::lower(Str::random(8)), 'base_price' => 0, 'pricing_type' => 'weight', ...$attributes]);
+        $product = new Product(['slug' => 'p-'.Str::lower(Str::random(8)), 'base_price' => 0, 'pricing_type' => 'simple', ...$attributes]);
         $product->save();
         $product->translateOrNew('ar')->name = $name;
         $product->save();
@@ -61,42 +59,25 @@ class ItemsGridNameSearchTest extends TestCase
         return $product;
     }
 
-    private function colour(Product $profile, Category $groupCategory, string $name, array $attributes = []): Product
-    {
-        $finish = Finish::query()->where('name', $name)->first() ?? Finish::create(['name' => $name, 'is_active' => true]);
-        $group = CategoryFinish::query()->where('category_id', $groupCategory->id)->where('finish_id', $finish->id)->first()
-            ?? CategoryFinish::create(['category_id' => $groupCategory->id, 'finish_id' => $finish->id, 'is_active' => true]);
-
-        $colour = new Product(['slug' => 'p-'.Str::lower(Str::random(8)), 'base_price' => 0, 'pricing_type' => 'weight', 'parent_id' => $profile->id, 'finish_id' => $finish->id, 'category_finish_id' => $group->id, ...$attributes]);
-        $colour->save();
-        $colour->translateOrNew('ar')->name = $profile->translate('ar')->name.' - '.$name;
-        $colour->save();
-
-        return $colour;
-    }
-
     private function reindex(): void
     {
         app(ItemsSearchIndex::class)->flush();
     }
 
     /**
-     * «سنة منخل K3400» عند الوبين (رال وايرون) وعند سبير (رال 9005).
+     * «مقبض K3400» عند الوبين وعند سبير.
      *
-     * @return array{alpine: Category, sapir: Category, a: Product, b: Product, ral: Product, iron: Product, ral9005: Product}
+     * @return array{alpine: Category, sapir: Category, a: Product, b: Product}
      */
     private function catalogue(): array
     {
         $alpine = $this->category('الوبين', $this->aluminium);
         $sapir = $this->category('سبير', $this->aluminium);
-        $a = $this->product('سنة منخل K3400', $alpine, ['sku' => '004510100122']);
-        $b = $this->product('سنة منخل K3400', $sapir, ['sku' => '004510290104']);
-        $ral = $this->colour($a, $alpine, 'رال', ['sku' => '00007137']);
-        $iron = $this->colour($a, $alpine, 'ايرون', ['sku' => '00006137']);
-        $ral9005 = $this->colour($b, $sapir, 'رال 9005', ['sku' => '000760137']);
+        $a = $this->product('مقبض K3400', $alpine, ['sku' => '004510100122']);
+        $b = $this->product('مقبض K3400', $sapir, ['sku' => '004510290104']);
         $this->reindex();
 
-        return ['alpine' => $alpine, 'sapir' => $sapir, 'a' => $a, 'b' => $b, 'ral' => $ral, 'iron' => $iron, 'ral9005' => $ral9005];
+        return ['alpine' => $alpine, 'sapir' => $sapir, 'a' => $a, 'b' => $b];
     }
 
     /**
@@ -130,31 +111,29 @@ class ItemsGridNameSearchTest extends TestCase
     {
         $c = $this->catalogue();
 
-        $results = $this->search('سنة منخل');
+        $results = $this->search('مقبض');
 
         $this->assertCount(1, $results);
         $this->assertSame('name', $results[0]['kind']);
-        $this->assertSame('سنة منخل K3400', $results[0]['label']);
+        $this->assertSame('مقبض K3400', $results[0]['label']);
         $this->assertContains($results[0]['id'], [$c['a']->id, $c['b']->id]);
         $this->assertSame(2, $results[0]['companies']);
     }
 
-    public function test_choosing_the_name_offers_its_companies_then_their_colours(): void
+    public function test_choosing_the_name_offers_its_companies_and_their_items(): void
     {
         $c = $this->catalogue();
 
         $data = $this->choices($c['b']);
-        $this->assertSame('سنة منخل K3400', $data['label']);
+        $this->assertSame('مقبض K3400', $data['label']);
         $this->assertSame(['الوبين', 'سبير'], $this->companies($data));
         $this->assertNull($data['company']);
 
         $alpine = collect($data['companies'])->firstWhere('label', 'الوبين')['items'];
-        $this->assertEqualsCanonicalizing([$c['ral']->id, $c['iron']->id], array_column($alpine, 'id'));
-        $this->assertEqualsCanonicalizing(['رال', 'ايرون'], array_column($alpine, 'colour'));
-        $this->assertSame(['item', 'item'], array_column($alpine, 'kind'));
-        // التسمية الكاملة هي ما يُكتب في السطر بعد الاختيار، كالسابق.
-        $this->assertContains('00007137 - سنة منخل K3400 - رال', array_column($alpine, 'label'));
-        $this->assertContains('00007137', array_column($alpine, 'code'));
+        $this->assertSame([$c['a']->id], array_column($alpine, 'id'));
+        $this->assertSame(['item'], array_column($alpine, 'kind'));
+        // التسمية الكاملة هي ما يُكتب في السطر بعد الاختيار.
+        $this->assertSame(['004510100122 - مقبض K3400'], array_column($alpine, 'label'));
     }
 
     public function test_a_company_written_in_the_search_is_chosen_already(): void
@@ -162,7 +141,7 @@ class ItemsGridNameSearchTest extends TestCase
         $c = $this->catalogue();
 
         foreach (['سبير', 'الوبين'] as $name) {
-            $data = $this->choices($c['a'], 'سنة منخل '.$name);
+            $data = $this->choices($c['a'], 'مقبض '.$name);
             $this->assertNotNull($data['company']);
             $this->assertSame($name, $data['companies'][$data['company']]['label']);
         }
@@ -200,20 +179,6 @@ class ItemsGridNameSearchTest extends TestCase
         $this->assertSame([['item', $handle->id, '900 - مقبض']], array_map(fn ($row) => [$row['kind'], $row['id'], $row['label']], $this->search('مقبض')));
     }
 
-    public function test_an_item_of_one_company_with_colours_asks_for_the_colour_only(): void
-    {
-        $alpine = $this->category('الوبين', $this->aluminium);
-        $profile = $this->product('حلق 45', $alpine);
-        $this->colour($profile, $alpine, 'رال');
-        $this->colour($profile, $alpine, 'ايرون');
-        $this->reindex();
-
-        $results = $this->search('حلق');
-        $this->assertSame(['name'], array_column($results, 'kind'));
-        $this->assertSame(1, $results[0]['companies']);
-        $this->assertCount(1, $this->choices($profile)['companies']);
-    }
-
     public function test_a_code_finds_its_own_item_not_the_name(): void
     {
         $c = $this->catalogue();
@@ -221,26 +186,25 @@ class ItemsGridNameSearchTest extends TestCase
         $results = $this->search('004510290104');
 
         $this->assertSame(['item'], array_column($results, 'kind'));
-        $this->assertSame([$c['ral9005']->id], array_column($results, 'id'));
+        $this->assertSame([$c['b']->id], array_column($results, 'id'));
     }
 
     public function test_inside_a_category_row_only_its_items_are_offered(): void
     {
         $c = $this->catalogue();
 
-        $this->assertSame([$c['ral9005']->id], array_column($this->search('سنة منخل', $c['sapir']->id), 'id'));
+        $this->assertSame([$c['b']->id], array_column($this->search('مقبض', $c['sapir']->id), 'id'));
         $this->assertSame(['الوبين'], $this->companies($this->choices($c['a'], '', $c['alpine']->id)));
     }
 
-    public function test_hidden_items_and_colours_are_not_offered(): void
+    public function test_hidden_items_are_not_offered(): void
     {
         $c = $this->catalogue();
-        $c['iron']->update(['is_active' => 0]);
         $c['b']->update(['is_active' => 0]);
 
         $data = $this->choices($c['a']);
 
         $this->assertSame(['الوبين'], $this->companies($data));
-        $this->assertSame([$c['ral']->id], array_column($data['companies'][0]['items'], 'id'));
+        $this->assertSame([$c['a']->id], array_column($data['companies'][0]['items'], 'id'));
     }
 }

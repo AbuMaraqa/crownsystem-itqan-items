@@ -8,12 +8,10 @@ use Modules\Accounting\Services\StockLedgerService;
 use Modules\Accounting\Services\StockLevelService;
 use Modules\Accounting\Services\WarehouseLayoutService;
 use Modules\Items\Entities\Product;
-use Modules\Items\Support\ProductSearch;
-use Modules\Items\Support\Search\SearchFilters;
 
 /**
- * سطور مستندات المخزن في لوحة Vue: تجميع السطر تحت صنفه الرئيسي (ItemLineGroups)، وبحث
- * الاصناف التي تُختار في المستند، وسطر الصنف المضاف، وما يعرضه الجدول عن المخزن المختار
+ * سطور مستندات المخزن في لوحة Vue: تجميع السطر تحت صنفه الرئيسي (ItemLineGroups)،
+ * وسطر الصنف المضاف (البحث عنه في ItemSearch::picker)، وما يعرضه الجدول عن المخزن المختار
  * (المواقع، الارصدة، اماكن الصنف، الموقع الاساسي). مصدر واحد لصفحات المستندات الاربعة.
  */
 final class InventoryLines
@@ -45,25 +43,6 @@ final class InventoryLines
             fn (array $line) => [...$line, 'group_piece' => isset($pieces[(int) ($line['product_id'] ?? 0)])],
             self::tag($lines, ItemLineGroups::byPriceGroup($lines), true),
         );
-    }
-
-    /**
-     * بحث صنف لسطر مستند مخزن (بالاسم او الباركود؛ Enter يضيف اول نتيجة): الاصناف السلعية
-     * فقط، والصنف الرئيسي لا يُختار لان المخزون على اصنافه الفرعية.
-     *
-     * @return list<array{value: int, label: string}>
-     */
-    public static function search(string $term): array
-    {
-        $term = trim($term);
-
-        if ($term === '') {
-            return [];
-        }
-
-        $ids = ProductSearch::find($term, 15, new SearchFilters(itemType: 'goods'))->ids;
-
-        return SelectOptions::from(ProductSearch::labels(array_values(array_diff($ids, ProductSearch::idsWithSubProducts($ids)))));
     }
 
     /**

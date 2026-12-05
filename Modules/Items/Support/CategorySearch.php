@@ -28,12 +28,12 @@ class CategorySearch
      *
      * @return array<int, string>
      */
-    public static function options(string $search = '', int $limit = 50): array
+    public static function options(string $search = '', int $limit = 50, ?string $pricingType = null): array
     {
         $term = trim(preg_replace('/\s+/u', ' ', $search) ?? '');
         $limit = max($limit, 1);
 
-        $ids = self::matchingIds($term, $limit);
+        $ids = self::matchingIds($term, $limit, $pricingType);
 
         if ($ids === []) {
             return [];
@@ -120,7 +120,7 @@ class CategorySearch
      * @param  array<int, mixed>  $categoryIds
      * @return array<int, int>
      */
-    public static function productIds(array $categoryIds, int $limit = 200): array
+    public static function productIds(array $categoryIds, int $limit = 200, ?string $pricingType = null): array
     {
         $categoryIds = self::normalizeIds($categoryIds);
 
@@ -136,6 +136,7 @@ class CategorySearch
             ->whereIn('pivot.category_id', $categoryIds)
             ->whereNull('products.parent_id')
             ->whereNull('products.deleted_at')
+            ->when($pricingType !== null, fn ($query) => $query->where('products.pricing_type', $pricingType))
             ->groupBy('products.id')
             ->orderBy('products.sku') // ترتيب بنية الاصناف (Product::scopeCatalogOrder)
             ->limit(max($limit, 1))
@@ -171,9 +172,11 @@ class CategorySearch
     /**
      * @return array<int, int>
      */
-    private static function matchingIds(string $term, int $limit): array
+    private static function matchingIds(string $term, int $limit, ?string $pricingType = null): array
     {
-        $query = Category::query()->where('status', CategoryStatus::ACTIVE);
+        $query = Category::query()
+            ->where('status', CategoryStatus::ACTIVE)
+            ->when($pricingType !== null, fn (Builder $query) => $query->where('pricing_type', $pricingType));
 
         if ($term !== '') {
             self::constrain($query, SearchQuery::from($term));

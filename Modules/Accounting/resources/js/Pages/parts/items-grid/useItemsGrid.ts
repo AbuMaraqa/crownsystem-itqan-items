@@ -773,7 +773,7 @@ export function useItemsGrid(rows: Ref<GridRow[]>, configSource: () => GridConfi
     function queueSearch(rowIndex: number, term: string): void {
         clearTimeout(searchTimer);
 
-        // Inside a picked name, typing narrows its companies or colours.
+        // Inside a picked name, typing narrows its companies or items.
         if (search.path) showPath(term);
         else searchTimer = setTimeout(() => searchProducts(rowIndex, term), 220);
     }
@@ -788,11 +788,11 @@ export function useItemsGrid(rows: Ref<GridRow[]>, configSource: () => GridConfi
                 ? names.companies.map((option, index) => ({ id: index, label: option.label, kind: 'company', choices: option.items.length }))
                 : names.companies[company].items;
 
-        search.results = options.filter((option) => matchesSearch(option.kind === 'company' ? option.label : `${option.colour ?? ''} ${option.label}`, needle));
+        search.results = options.filter((option) => matchesSearch(option.label, needle));
         search.highlight = 0;
     }
 
-    /** An item name was picked: its companies, then their colours; a step with one choice is skipped. */
+    /** An item name was picked: its companies, then their items; a step with one choice is skipped. */
     async function openName(rowIndex: number, option: SearchResult): Promise<void> {
         const row = rows.value[rowIndex];
         const term = row.product_label;
@@ -932,7 +932,7 @@ export function useItemsGrid(rows: Ref<GridRow[]>, configSource: () => GridConfi
     function onProductFocus(rowIndex: number): void {
         search.rowIndex = rowIndex;
 
-        // An empty row under a category lists that category's items at once, as in the old system.
+        // An empty row under a category lists its colour groups and items at once, as in the old system.
         const row = rows.value[rowIndex];
         if (config.value.editable && row && row.row_type !== 'category' && row.category_id && !row.product_id && !row.category_finish_id) {
             void searchProducts(rowIndex, '');
@@ -1079,9 +1079,29 @@ export function useItemsGrid(rows: Ref<GridRow[]>, configSource: () => GridConfi
         if (!group || rows.value[rowIndex]?.category_finish_id !== option.id) return;
 
         row.unit_price = group.unit_price ?? '0.0000';
-        const at = placeUnderCategory(rowIndex, group.category);
+        const existing = groupLineIndex(rowIndex, group);
+        let at = existing;
+
+        if (existing === -1) {
+            at = placeUnderCategory(rowIndex, group.category);
+        } else {
+            // The group already has a line here: its sub-items go on there.
+            rows.value.splice(rowIndex, 1);
+            if (existing > rowIndex) at--;
+        }
+
         await nextTick();
         openSubItems(at);
+    }
+
+    /** The line of a price group under the same header (the row's own, else its top category's), other than the row; -1 if none. */
+    function groupLineIndex(rowIndex: number, group: GroupPayload): number {
+        const header = rows.value[rowIndex]?.category_id ?? group.category?.id ?? null;
+
+        return rows.value.findIndex(
+            (other, index) =>
+                index !== rowIndex && isItem(other) && !other.product_id && Number(other.category_finish_id) === Number(group.id) && (other.category_id ?? null) === header,
+        );
     }
 
     /**
@@ -1158,13 +1178,7 @@ export function useItemsGrid(rows: Ref<GridRow[]>, configSource: () => GridConfi
     function placeInGroup(rowIndex: number, product: ProductPayload, pieceCount: number | string = 1): number {
         const row = rows.value[rowIndex];
         const group = product.group!;
-        // The header it belongs to: the row's own, else its top category's (placeUnderCategory).
-        const header = row.category_id ?? group.category?.id ?? null;
-        const sameGroup = (other: GridRow): boolean => (other.category_id ?? null) === header;
-
-        let target = rows.value.findIndex(
-            (other, index) => index !== rowIndex && isItem(other) && !other.product_id && Number(other.category_finish_id) === Number(group.id) && sameGroup(other),
-        );
+        let target = groupLineIndex(rowIndex, group);
 
         if (target === -1) {
             Object.assign(row, groupLine(group.id, group.label, group.unit_price ?? '0.0000'));

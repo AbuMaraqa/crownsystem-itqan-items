@@ -29,6 +29,7 @@ use Modules\Accounting\Support\SelectOptions;
 use Modules\Accounting\Support\StatusBadge;
 use Modules\Core\Support\AdminFilter;
 use Modules\Items\Entities\Product;
+use Modules\Items\Support\ItemSearch;
 use Modules\Items\Support\PriceGroupSearch;
 
 /**
@@ -232,7 +233,7 @@ class StockAdjustmentController extends Controller
 
     public function products(Request $request): JsonResponse
     {
-        return response()->json(InventoryLines::search($request->string('q')->toString()));
+        return response()->json(ItemSearch::picker($request->string('q')->toString(), $request->query('group_id')));
     }
 
     /**
@@ -299,7 +300,7 @@ class StockAdjustmentController extends Controller
     {
         $term = trim($request->string('q')->toString());
 
-        return response()->json($term === '' ? [] : SelectOptions::from(PriceGroupSearch::options($term, 10)));
+        return response()->json($term === '' ? [] : SelectOptions::from(PriceGroupSearch::options($term, 200)));
     }
 
     /**
