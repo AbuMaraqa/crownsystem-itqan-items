@@ -137,7 +137,7 @@ final class PriceGroupSearch
     }
 
     /**
-     * قرب المجموعة من البحث: 0 اللون نفسه او رقمه، 1 كلمات في اسم اللون، 2 في «التصنيف — اللون»،
+     * قرب المجموعة من البحث: 0 اللون نفسه او رقمه او رقم التصنيف، 1 كلمات في اسم اللون، 2 في «التصنيف — اللون»،
      * 3 مع التصنيف الأعلى (ألمنيوم)، و null لا تطابق. بلا كلمات: كلها 2.
      *
      * @param  list<string>  $words
@@ -149,12 +149,14 @@ final class PriceGroupSearch
         $codes = array_values(array_filter([TextNormalizer::normalize($group->finish?->code), TextNormalizer::normalize($group->legacy_code)], 'strlen'));
         // «20/30» يُكتب ايضاً 2030.
         $colour = $name.' '.TextNormalizer::compact($group->finish?->name);
-        $category = TextNormalizer::normalize($group->category?->name);
+        // رقم التصنيف في الشجرة (00451010) يجد ألوانه، ورقم ما فوقه يجد ألوان كل ما تحته.
+        $categoryCode = TextNormalizer::normalize($group->category?->code);
+        $category = trim(TextNormalizer::normalize($group->category?->name).' '.$categoryCode);
         $has = fn (string $text): bool => collect($words)->every(fn (string $word): bool => in_array($word, $codes, true) || self::contains($text, $word));
 
         return match (true) {
             $words === [] => 2,
-            $phrase === $name || in_array($phrase, $codes, true) => 0,
+            $phrase === $name || in_array($phrase, $codes, true) || ($categoryCode !== '' && $phrase === $categoryCode) => 0,
             $has($colour) => 1,
             $has($category.' '.$colour) => 2,
             $has(($paths[(int) $group->category?->parent_id] ?? '').' '.$category.' '.$colour) => 3,
@@ -194,7 +196,7 @@ final class PriceGroupSearch
     }
 
     /**
-     * أسماء كل تصنيف وما فوقه، للبحث بالتصنيف الأعلى.
+     * أسماء كل تصنيف وما فوقه وأرقامها، للبحث بالتصنيف الأعلى او برقمه.
      *
      * @param  list<int>  $categoryIds
      * @return array<int, string>
@@ -208,7 +210,7 @@ final class PriceGroupSearch
         for ($depth = 0; $depth < self::MAX_DEPTH && $frontier !== []; $depth++) {
             foreach (Category::query()->with('translations')->whereKey($frontier)->get() as $category) {
                 $parents[(int) $category->id] = (int) $category->parent_id;
-                $names[(int) $category->id] = TextNormalizer::normalize($category->name);
+                $names[(int) $category->id] = trim(TextNormalizer::normalize($category->name).' '.TextNormalizer::normalize($category->code));
             }
 
             $frontier = array_values(array_diff(array_unique(array_filter($parents)), array_keys($parents), $frontier));
