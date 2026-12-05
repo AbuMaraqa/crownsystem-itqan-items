@@ -39,7 +39,7 @@ final class PriceGroupSearch
             ->map(fn (CategoryFinish $group): array => [
                 'id' => (int) $group->id,
                 'label' => $group->label(),
-                'code' => (string) $group->finish?->code,
+                'code' => $group->code(),
                 'items' => $items[(int) $group->id],
             ])
             ->values()
@@ -157,6 +157,8 @@ final class PriceGroupSearch
         return match (true) {
             $words === [] => 2,
             $phrase === $name || in_array($phrase, $codes, true) || ($categoryCode !== '' && $phrase === $categoryCode) => 0,
+            // رقم اللون في التصنيف (00448-1)، بالشرطة او بدونها.
+            $group->number !== null && str_replace(' ', '', $phrase) === TextNormalizer::compact($group->code()) => 0,
             $has($colour) => 1,
             $has($category.' '.$colour) => 2,
             $has(($paths[(int) $group->category?->parent_id] ?? '').' '.$category.' '.$colour) => 3,

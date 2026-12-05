@@ -5,6 +5,7 @@ namespace Modules\Items\Entities;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 use Spatie\Activitylog\LogOptions;
 use Spatie\Activitylog\Traits\LogsActivity;
 
@@ -20,12 +21,14 @@ class CategoryFinish extends Model
     protected $fillable = [
         'category_id',
         'finish_id',
+        'number',
         'legacy_code',
         'is_active',
     ];
 
     protected $casts = [
         'is_active' => 'boolean',
+        'number' => 'integer',
     ];
 
     public function __construct(array $attributes = [])
@@ -33,6 +36,22 @@ class CategoryFinish extends Model
         parent::__construct($attributes);
 
         $this->setTable(config('items.table_prefix').'category_finishes');
+    }
+
+    /**
+     * اللون الجديد يأخذ الرقم التالي في تصنيفه. التصنيف يحفظ آخر رقم أعطاه، فلا يعود رقم لون حُذف.
+     */
+    protected static function booted(): void
+    {
+        static::creating(function (CategoryFinish $group): void {
+            if ($group->number !== null || ! $group->category_id) {
+                return;
+            }
+
+            $categories = (new Category)->getTable();
+            DB::table($categories)->where('id', $group->category_id)->increment('last_colour_number');
+            $group->number = (int) DB::table($categories)->where('id', $group->category_id)->value('last_colour_number');
+        });
     }
 
     public function getActivitylogOptions(): LogOptions
@@ -58,6 +77,14 @@ class CategoryFinish extends Model
     public function prices(): HasMany
     {
         return $this->hasMany(CategoryFinishPrice::class, 'category_finish_id');
+    }
+
+    /**
+     * رقم اللون في التصنيف تابع لرقم التصنيف: «00448-1». يحتاج category.
+     */
+    public function code(): string
+    {
+        return $this->number === null ? '' : trim((string) $this->category?->code).'-'.$this->number;
     }
 
     /**

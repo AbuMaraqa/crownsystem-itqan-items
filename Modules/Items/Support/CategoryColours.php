@@ -65,7 +65,7 @@ final class CategoryColours
      * جدول «الألوان وأسعار الكيلو» في صفحة التصنيف: كل ألوانه (والمعطّلة) بسعر البيع والشراء في
      * كل قائمة، وعدد الاصناف على كل لون (اللون الذي عليه اصناف لا يُحذف).
      *
-     * @return list<array{id: int, finish_id: int, name: string, swatch: ?string, is_active: bool, used: int, prices: array<int, array{sell: ?string, buy: ?string}>}>
+     * @return list<array{id: int, finish_id: int, name: string, code: string, swatch: ?string, is_active: bool, used: int, prices: array<int, array{sell: ?string, buy: ?string}>}>
      */
     public static function forCategory(Category $category): array
     {
@@ -77,13 +77,14 @@ final class CategoryColours
         $money = fn ($value): ?string => $value === null ? null : Number::money($value);
 
         return $category->categoryFinishes()
-            ->with(['finish.attributeValue', 'prices'])
+            ->with(['category', 'finish.attributeValue', 'prices'])
             ->get()
             ->sortBy(fn (CategoryFinish $group) => [(int) $group->finish?->sort_order, (string) $group->finish?->name])
             ->map(fn (CategoryFinish $group) => [
                 'id' => (int) $group->id,
                 'finish_id' => (int) $group->finish_id,
                 'name' => (string) $group->finish?->name,
+                'code' => $group->code(),
                 'swatch' => $group->finish?->attributeValue?->color_code ?: null,
                 'is_active' => (bool) $group->is_active,
                 'used' => (int) ($used[$group->id] ?? 0),

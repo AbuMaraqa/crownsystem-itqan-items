@@ -30,6 +30,8 @@ export interface ColourRow {
     id: number;
     finish_id: number;
     name: string;
+    /** The colour's number in the category: «00448-1». */
+    code: string;
     swatch: string | null;
     is_active: boolean;
     used: number;
@@ -41,6 +43,8 @@ interface FormRow {
     finish_id: number | null;
     /** Shown; sent only for a new colour typed by name. */
     name: string;
+    /** Given on saving; empty for a new colour. */
+    code: string;
     swatch: string | null;
     is_active: boolean;
     used: number;
@@ -54,6 +58,7 @@ function toRows(colours: ColourRow[]): FormRow[] {
         id: colour.id,
         finish_id: colour.finish_id,
         name: colour.name,
+        code: colour.code,
         swatch: colour.swatch,
         is_active: colour.is_active,
         used: colour.used,
@@ -83,7 +88,7 @@ function addFinish(): void {
 
     if (!finish) return;
 
-    form.rows.push({ id: null, finish_id: Number(finish.value), name: finish.label, swatch: null, is_active: true, used: 0, prices: emptyPrices() });
+    form.rows.push({ id: null, finish_id: Number(finish.value), name: finish.label, code: '', swatch: null, is_active: true, used: 0, prices: emptyPrices() });
     chosenFinish.value = null;
 }
 
@@ -92,7 +97,7 @@ function addNew(): void {
 
     if (name === '') return;
 
-    form.rows.push({ id: null, finish_id: null, name, swatch: null, is_active: true, used: 0, prices: emptyPrices() });
+    form.rows.push({ id: null, finish_id: null, name, code: '', swatch: null, is_active: true, used: 0, prices: emptyPrices() });
     newName.value = '';
 }
 
@@ -151,6 +156,7 @@ const cell = [controlClasses, 'h-control-sm w-24 text-end font-mono tabular-nums
                             <td class="px-2 py-2 font-medium whitespace-nowrap">
                                 <span v-if="row.swatch" class="me-1.5 inline-block size-3 rounded-full border border-line align-middle" :style="{ backgroundColor: row.swatch }" />
                                 {{ row.name }}
+                                <bdi v-if="row.code" class="ms-1.5 font-mono text-xs font-normal text-muted" dir="ltr" :title="t('Colour Number')">{{ row.code }}</bdi>
                                 <span v-if="row.id === null" class="ms-1 text-xs font-normal text-brand-600">{{ t('New') }}</span>
                                 <p v-if="rowError(index, 'name') || rowError(index, 'finish_id')" class="text-xs font-normal text-danger" role="alert">{{ rowError(index, 'name') ?? rowError(index, 'finish_id') }}</p>
                             </td>
