@@ -20,6 +20,7 @@ const props = defineProps<{
     images: ExistingImage[];
     parents: TreeNode[];
     colours: ColourRow[];
+    profiles: number;
     priceLists: PriceListColumn[];
     finishes: Option[];
 }>();
@@ -40,5 +41,5 @@ function submit(): void {
         <FormActions :processing="form.processing" :cancel-href="route('categories.index')" />
     </form>
     <!-- Its own form: the colours and kg prices are saved apart from the category's fields. -->
-    <ColoursCard v-if="category.pricing_type === 'weight'" class="mt-6" :category-id="category.id" :colours="colours" :price-lists="priceLists" :finishes="finishes" />
+    <ColoursCard v-if="category.pricing_type === 'weight'" class="mt-6" :category-id="category.id" :colours="colours" :profiles="profiles" :price-lists="priceLists" :finishes="finishes" />
 </template>

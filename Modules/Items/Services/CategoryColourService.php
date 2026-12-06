@@ -5,11 +5,14 @@ namespace Modules\Items\Services;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Modules\Accounting\Support\Number;
+use Modules\Core\Support\LiveUpdate;
 use Modules\Items\Entities\Category;
 use Modules\Items\Entities\CategoryFinish;
 use Modules\Items\Entities\CategoryFinishPrice;
 use Modules\Items\Entities\PriceList;
 use Modules\Items\Entities\Product;
+use Modules\Items\Events\ProductUpdated;
+use Modules\Items\Support\CategoryColours;
 
 /**
  * ألوان التصنيف (مجموعات السعر) واسعار الكيلو من صفحة التصنيف. كل اصناف التصنيف بهذا اللون تتبع
@@ -18,23 +21,31 @@ use Modules\Items\Entities\Product;
  * - الصف بلا رقم: لون يُضاف (من القائمة، او جديد باسمه فيُنشأ مع صورته في سمة «اللون»).
  * - اللون الذي لم يعد في الجدول يُحذف مع اسعاره، الا اذا كان عليه صنف فيُرفض الحفظ (يُعطَّل بدلاً من ذلك).
  * - السعر الفارغ (البيع والشراء) يحذف سعر القائمة. السعر المكتوب باليد لم يعد مشتقاً من قائمة اخرى.
+ * - كما في الأنظمة العالمية: اللون قيمة في سمة «اللون»، والتصنيف يختار ألوانه، ولكل مقطع فيه متغيّر
+ *   بكل لون (createVariants).
  */
 class CategoryColourService
 {
-    public function __construct(private readonly FinishService $finishes) {}
+    public function __construct(
+        private readonly FinishService $finishes,
+        private readonly ProductService $products,
+    ) {}
 
     /**
      * @param  array<int, array<string, mixed>>  $rows  كما تحققت منها CategoryColoursRequest
+     * @param  bool  $createVariants  الألوان المضافة الآن يُنشأ متغيّرها لكل مقاطع التصنيف
+     * @return int عدد المتغيرات المنشأة
      *
      * @throws ValidationException لون عليه اصناف حُذف من الجدول
      */
-    public function sync(Category $category, array $rows, ?int $userId): void
+    public function sync(Category $category, array $rows, ?int $userId, bool $createVariants = false): int
     {
         $listIds = array_keys(PriceList::options());
 
-        DB::transaction(function () use ($category, $rows, $listIds, $userId): void {
+        return DB::transaction(function () use ($category, $rows, $listIds, $userId, $createVariants): int {
             $existing = $category->categoryFinishes()->get()->keyBy('id');
             $kept = [];
+            $added = [];
 
             foreach (array_values($rows) as $row) {
                 $finishId = filled($row['finish_id'] ?? null)
@@ -45,6 +56,10 @@ class CategoryColourService
                 $group ??= CategoryFinish::query()->firstOrNew(['category_id' => $category->id, 'finish_id' => $finishId]);
                 $group->fill(['finish_id' => $finishId, 'is_active' => (bool) ($row['is_active'] ?? true)])->save();
                 $kept[] = (int) $group->id;
+
+                if ($group->wasRecentlyCreated) {
+                    $added[] = (int) $group->id;
+                }
 
                 $this->savePrices($group, (array) ($row['prices'] ?? []), $listIds, $userId);
             }
@@ -64,7 +79,41 @@ class CategoryColourService
                 CategoryFinishPrice::query()->whereIn('category_finish_id', $removed->modelKeys())->delete();
                 CategoryFinish::query()->whereKey($removed->modelKeys())->delete();
             }
+
+            return $createVariants && $added !== [] ? $this->createVariants($category, $added, (int) $userId) : 0;
         });
+    }
+
+    /**
+     * كما في الأنظمة العالمية: لكل مقطع في التصنيف متغيّر بكل لون من ألوانه. يُنشأ المتغيّر الناقص
+     * فقط (ProductService::addColourVariations)؛ «بلا لون» واللون المعطّل لا متغيرات لهما.
+     *
+     * @param  list<int>  $groupIds  مجموعات من هذا التصنيف
+     * @return int عدد المتغيرات المنشأة
+     */
+    public function createVariants(Category $category, array $groupIds, int $userId): int
+    {
+        $groups = $category->categoryFinishes()
+            ->with(['category.translations', 'finish.attributeValue'])
+            ->whereKey($groupIds)
+            ->where('is_active', true)
+            ->whereHas('finish', fn ($query) => $query->where('is_system', false))
+            ->get();
+
+        if ($groups->isEmpty()) {
+            return 0;
+        }
+
+        $locale = app()->getLocale();
+
+        $created = DB::transaction(fn (): int => CategoryColours::profiles($category)->with('translations')->get()
+            ->sum(fn (Product $profile): int => $this->products->addColourVariations($profile, $groups, $locale, $userId)));
+
+        if ($created > 0) {
+            LiveUpdate::send(new ProductUpdated);
+        }
+
+        return $created;
     }
 
     /**

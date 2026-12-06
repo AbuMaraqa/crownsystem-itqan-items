@@ -4,10 +4,15 @@
  * the kg sell and buy price. Every item of the category in that colour is priced by this row, so the
  * kg price is never typed on an item. A colour with items is deactivated, not removed (the server
  * refuses). Saved with its own form (CategoryColourService).
+ *
+ * As in common ERPs: a colour is a value of the «Colour» attribute, the category picks its colours, and
+ * every profile of the category has one variant per colour. A colour added here can create its variant
+ * for every profile at once, and «Create missing» completes the profiles that lack it.
  */
-import { useForm } from '@inertiajs/vue3';
+import { router, useForm } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
+import Checkbox from '@/Components/form/Checkbox.vue';
 import { controlClasses } from '@/Components/form/controlClasses';
 import MultiSelect from '@/Components/form/MultiSelect.vue';
 import type { Option } from '@/Components/form/SelectInput.vue';
@@ -16,7 +21,7 @@ import Alert from '@/Components/ui/Alert.vue';
 import Button from '@/Components/ui/Button.vue';
 import Card from '@/Components/ui/Card.vue';
 import Switch from '@/Components/ui/Switch.vue';
-import { t } from '@/lib/i18n';
+import { can, t } from '@/lib/i18n';
 import { Plus, Trash2 } from '@/lib/icons';
 import { route } from '@/lib/route';
 
@@ -35,6 +40,8 @@ export interface ColourRow {
     swatch: string | null;
     is_active: boolean;
     used: number;
+    /** Active profiles of the category without a variant in this colour (0 for «No colour»). */
+    missing: number;
     prices: Record<string, { sell: string | null; buy: string | null }> | never[];
 }
 
@@ -48,10 +55,12 @@ interface FormRow {
     swatch: string | null;
     is_active: boolean;
     used: number;
+    missing: number;
     prices: Record<string, { sell: string; buy: string }>;
 }
 
-const props = defineProps<{ categoryId: number; colours: ColourRow[]; priceLists: PriceListColumn[]; finishes: Option[] }>();
+/** profiles: the active weight profiles of the category; each gets one variant per colour. */
+const props = defineProps<{ categoryId: number; colours: ColourRow[]; profiles: number; priceLists: PriceListColumn[]; finishes: Option[] }>();
 
 function toRows(colours: ColourRow[]): FormRow[] {
     return colours.map((colour) => ({
@@ -62,6 +71,7 @@ function toRows(colours: ColourRow[]): FormRow[] {
         swatch: colour.swatch,
         is_active: colour.is_active,
         used: colour.used,
+        missing: colour.missing,
         prices: Object.fromEntries(
             props.priceLists.map((list) => {
                 const saved = Array.isArray(colour.prices) ? undefined : colour.prices[String(list.id)];
@@ -88,7 +98,7 @@ function addFinish(): void {
 
     if (!finish) return;
 
-    form.rows.push({ id: null, finish_id: Number(finish.value), name: finish.label, code: '', swatch: null, is_active: true, used: 0, prices: emptyPrices() });
+    form.rows.push({ id: null, finish_id: Number(finish.value), name: finish.label, code: '', swatch: null, is_active: true, used: 0, missing: 0, prices: emptyPrices() });
     chosenFinish.value = null;
 }
 
@@ -97,8 +107,41 @@ function addNew(): void {
 
     if (name === '') return;
 
-    form.rows.push({ id: null, finish_id: null, name, code: '', swatch: null, is_active: true, used: 0, prices: emptyPrices() });
+    form.rows.push({ id: null, finish_id: null, name, code: '', swatch: null, is_active: true, used: 0, missing: 0, prices: emptyPrices() });
     newName.value = '';
+}
+
+/** New colours get their variant for every profile on saving, unless unticked. */
+const canCreateVariants = can('Product Create');
+const createVariants = ref(true);
+const offersVariants = computed(() => canCreateVariants && props.profiles > 0 && form.rows.some((row) => row.id === null));
+
+/** After the server answers, the saved rows take its variant counts; unsaved edits stay. */
+function refreshCounts(): void {
+    const saved = new Map(props.colours.map((colour) => [colour.id, colour]));
+
+    for (const row of form.rows) {
+        const colour = row.id === null ? undefined : saved.get(row.id);
+
+        if (colour) {
+            row.used = colour.used;
+            row.missing = colour.missing;
+        }
+    }
+}
+
+const completing = ref<number | null>(null);
+
+function createMissing(row: FormRow): void {
+    if (row.id === null) return;
+
+    completing.value = row.id;
+    router.post(route('categories.colours.variants', props.categoryId), { group_ids: [row.id] }, {
+        preserveScroll: true,
+        preserveState: true,
+        onSuccess: refreshCounts,
+        onFinish: () => (completing.value = null),
+    });
 }
 
 function removeRow(index: number): void {
@@ -115,6 +158,7 @@ function submit(): void {
             is_active: row.is_active,
             prices: row.prices,
         })),
+        create_variants: offersVariants.value && createVariants.value,
     })).put(route('categories.colours.update', props.categoryId), {
         preserveScroll: true,
         onSuccess: () => {
@@ -130,7 +174,11 @@ const cell = [controlClasses, 'h-control-sm w-24 text-end font-mono tabular-nums
 <template>
     <Card :title="t('Colours and kg prices')">
         <form class="grid gap-4" @submit.prevent="submit">
-            <p class="text-sm text-muted">{{ t('Every item of this category in a colour is priced by its kg price here. A colour that has items is deactivated, not removed.') }}</p>
+            <ol class="grid gap-1 text-sm text-muted">
+                <li>{{ t('1. Each colour is a value of the Colour attribute (the Colours page).') }}</li>
+                <li>{{ t('2. Here the category picks its colours and the kg price of each; every item of the category in that colour follows it.') }}</li>
+                <li>{{ t('3. Every profile of the category has one variant per colour, with its own number, stock and cost. A colour that has variants is deactivated, not removed.') }}</li>
+            </ol>
 
             <Alert v-if="!priceLists.length" tone="warning">{{ t('There are no active price lists yet.') }}</Alert>
 
@@ -140,7 +188,7 @@ const cell = [controlClasses, 'h-control-sm w-24 text-end font-mono tabular-nums
                         <tr class="text-xs text-muted">
                             <th rowspan="2" class="px-2 py-1.5 text-start align-bottom font-medium">{{ t('Colour') }}</th>
                             <th v-for="list in priceLists" :key="list.id" colspan="2" class="border-s border-line px-2 py-1.5 text-center font-medium">{{ list.name }}</th>
-                            <th rowspan="2" class="px-2 py-1.5 text-center align-bottom font-medium">{{ t('Items') }}</th>
+                            <th rowspan="2" class="px-2 py-1.5 text-center align-bottom font-medium">{{ t('Variants') }}</th>
                             <th rowspan="2" class="px-2 py-1.5 text-center align-bottom font-medium">{{ t('Active') }}</th>
                             <th rowspan="2" class="px-2 py-1.5"><span class="sr-only">{{ t('Delete') }}</span></th>
                         </tr>
@@ -170,7 +218,21 @@ const cell = [controlClasses, 'h-control-sm w-24 text-end font-mono tabular-nums
                                     <p v-if="rowError(index, `prices.${list.id}.buy`)" class="text-xs text-danger" role="alert">{{ rowError(index, `prices.${list.id}.buy`) }}</p>
                                 </td>
                             </template>
-                            <td class="px-2 py-2 text-center font-mono tabular-nums">{{ row.used }}</td>
+                            <td class="px-2 py-2 text-center whitespace-nowrap">
+                                <span class="font-mono tabular-nums">{{ row.used }}</span>
+                                <Button
+                                    v-if="row.id !== null && row.missing > 0 && canCreateVariants"
+                                    variant="ghost"
+                                    size="sm"
+                                    class="ms-1"
+                                    :loading="completing === row.id"
+                                    :disabled="completing !== null"
+                                    :title="t('Create this colour for the :count profiles that lack it', { count: row.missing })"
+                                    @click="createMissing(row)"
+                                >
+                                    <Plus class="size-3.5" />{{ t(':count missing', { count: row.missing }) }}
+                                </Button>
+                            </td>
                             <td class="px-2 py-2 text-center"><Switch v-model="row.is_active" :aria-label="t('Active')" /></td>
                             <td class="px-1 py-1 text-end">
                                 <Button variant="ghost" size="icon" :disabled="row.used > 0" :aria-label="row.used > 0 ? t('A colour that has items cannot be removed') : t('Delete')" @click="removeRow(index)">
@@ -196,7 +258,8 @@ const cell = [controlClasses, 'h-control-sm w-24 text-end font-mono tabular-nums
                 </div>
             </div>
 
-            <div class="flex justify-end">
+            <div class="flex flex-wrap items-center justify-end gap-4">
+                <Checkbox v-if="offersVariants" v-model="createVariants" :label="t('Create the new colours for every profile of this category (:count)', { count: profiles })" />
                 <Button type="submit" variant="primary" :loading="form.processing" :disabled="!form.isDirty">{{ t('Save colours and prices') }}</Button>
             </div>
         </form>

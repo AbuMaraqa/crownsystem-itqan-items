@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
 use Modules\Core\Http\Controllers\Concerns\DeletesManyRecords;
@@ -20,6 +21,7 @@ use Modules\Items\Entities\Category;
 use Modules\Items\Entities\Finish;
 use Modules\Items\Enums\CategoryStatus;
 use Modules\Items\Http\Requests\Admin\CategoryColoursRequest;
+use Modules\Items\Http\Requests\Admin\CategoryColourVariantsRequest;
 use Modules\Items\Http\Requests\Admin\CategoryRequest;
 use Modules\Items\Repositories\Contracts\CategoryRepositoryInterface;
 use Modules\Items\Services\CategoryColourService;
@@ -136,22 +138,46 @@ class CategoryController extends Controller
             'parents' => $this->categories->parentTree($model),
             // تبويب «الألوان وأسعار الكيلو».
             'colours' => CategoryColours::forCategory($model),
+            // مقاطع التصنيف: لكل واحد منها متغيّر بكل لون.
+            'profiles' => $model->pricing_type === 'weight' ? CategoryColours::profiles($model)->count() : 0,
             'priceLists' => CategoryColours::priceLists(),
             'finishes' => collect(Finish::options())->map(fn (string $name, int $id) => ['value' => $id, 'label' => $name])->values()->all(),
         ]);
     }
 
     /**
-     * ألوان التصنيف واسعار الكيلو (CategoryColourService).
+     * ألوان التصنيف واسعار الكيلو (CategoryColourService)، ومتغيرات الألوان المضافة لكل مقاطعه إن طُلبت.
      */
     public function updateColours(CategoryColoursRequest $request, CategoryColourService $colours, int $category): RedirectResponse
     {
         /** @var Category $model */
         $model = $this->categories->findOrFail($category);
+        $createVariants = $request->boolean('create_variants');
 
-        $colours->sync($model, $request->validated()['rows'], $request->user()->id);
+        if ($createVariants) {
+            Gate::authorize('Product Create');
+        }
 
-        return back()->with('success', __('Colours and kg prices saved successfully'));
+        $created = $colours->sync($model, $request->validated()['rows'], $request->user()->id, $createVariants);
+
+        return back()->with('success', $created > 0
+            ? __('Colours and kg prices saved; :count variants created', ['count' => $created])
+            : __('Colours and kg prices saved successfully'));
+    }
+
+    /**
+     * زر «إنشاء الناقص» لكل لون: متغيّر اللون لكل مقطع في التصنيف ليس له.
+     */
+    public function createColourVariants(CategoryColourVariantsRequest $request, CategoryColourService $colours, int $category): RedirectResponse
+    {
+        /** @var Category $model */
+        $model = $this->categories->findOrFail($category);
+
+        $created = $colours->createVariants($model, array_map('intval', $request->validated()['group_ids']), $request->user()->id);
+
+        return back()->with('success', $created > 0
+            ? __(':count variants created', ['count' => $created])
+            : __('Every profile already has these colours'));
     }
 
     public function update(CategoryRequest $request, int $category): RedirectResponse

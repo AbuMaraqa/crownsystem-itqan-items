@@ -43,6 +43,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
                     Route::get('/{category}/edit', 'edit')->whereNumber('category')->name('edit')->can('Category Update');
                     Route::put('/{category}', 'update')->whereNumber('category')->name('update')->can('Category Update');
                     Route::put('/{category}/colours', 'updateColours')->whereNumber('category')->name('colours.update')->can('Category Update');
+                    Route::post('/{category}/colours/variants', 'createColourVariants')->whereNumber('category')->name('colours.variants')->can('Product Create');
                     Route::delete('/{category}', 'destroy')->whereNumber('category')->name('destroy')->can('Category Delete');
                     Route::get('/{category}/info', 'info')->whereNumber('category')->name('info')->can('Category View List');
                 });

@@ -475,79 +475,13 @@ class ProductService
         $kept = [];
 
         foreach ($rows as $row) {
-            $id = filled($row['id'] ?? null) ? (int) $row['id'] : null;
             $group = $isWeight ? $groups->get((int) ($row['category_finish_id'] ?? 0)) : null;
 
             if ($isWeight && ! $group) {
                 continue;
             }
 
-            $valueIds = $group
-                ? array_filter([(int) $group->finish->attribute_value_id])
-                : collect((array) ($row['attribute_values'] ?? []))->filter(fn ($value) => filled($value))->map(fn ($value) => (int) $value)->unique()->values()->all();
-            $name = match (true) {
-                $group !== null => $product->name.' - '.$group->labelFor($categoryIds),
-                filled($row['name'] ?? null) => (string) $row['name'],
-                default => $this->variationName((string) $product->name, $valueIds),
-            };
-
-            $fields = [
-                ...Arr::only($row, self::VARIATION_COLUMNS),
-                ...$product->only(self::INHERITED_COLUMNS),
-                'finish_id' => $group ? $group->finish_id : $this->finishOf($valueIds),
-                'category_finish_id' => $group?->id,
-            ];
-            $fields['parent_id'] = $product->id;
-            $fields['base_price'] = $isWeight ? 0 : ($fields['base_price'] ?? 0);
-            $fields['is_active'] = (int) ($row['is_active'] ?? true);
-
-            if (blank($fields['sku'] ?? null)) {
-                unset($fields['sku']);
-            }
-
-            $slug = Str::slug(filled($row['slug'] ?? null) ? (string) $row['slug'] : $name);
-
-            if ($id && $existing->has($id)) {
-                $variation = $existing->get($id);
-                $fields['slug'] = $this->uniqueSlug($slug, $id);
-            } elseif ($trashed = Product::onlyTrashed()->where('slug', $slug)->where('parent_id', $product->id)->first()) {
-                $trashed->restore();
-                $variation = $trashed;
-                $fields['slug'] = $slug;
-            } else {
-                $variation = $this->products->query()->newModelInstance();
-                $fields = [
-                    'manage_stock' => 1,
-                    'stock_status' => 'in_stock',
-                    'is_featured' => 0,
-                    'is_digital' => 0,
-                    ...$fields,
-                    'slug' => $this->uniqueSlug($slug),
-                    'created_by' => $userId,
-                ];
-            }
-
-            $variation->fill($fields);
-            $variation->translateOrNew($locale)->fill([
-                'name' => $name,
-                'short_description' => $row['short_description'] ?? null,
-                'description' => $row['description'] ?? null,
-            ]);
-            $variation->save();
-            $kept[] = (int) $variation->id;
-
-            if ($valueIds !== []) {
-                $variation->attributeValues()->sync($valueIds);
-            }
-
-            // لون صنف الوزن في تصنيف ابيه دائماً؛ متغيّر الصنف العادي له تصنيفه في صفه.
-            if ($isWeight) {
-                $variation->categories()->sync($categoryIds);
-            } elseif (! empty($row['category_id'])) {
-                $variation->categories()->sync(array_map('intval', (array) $row['category_id']));
-            }
-
-            $this->saveMedia($variation, $row);
+            $kept[] = (int) $this->saveVariation($product, $row, $existing, $group, $categoryIds, $locale, $userId)->id;
         }
 
         // Eloquent Collection::except تستبعد بمعرّف الصنف ثم تعيد الترقيم، فالمعرّفات من modelKeys.
@@ -563,6 +497,118 @@ class ProductService
         if ($removed->isNotEmpty()) {
             Product::query()->whereIn('id', $removed->modelKeys())->delete();
         }
+    }
+
+    /**
+     * متغيرات لون جديدة لمقطع بالوزن (من صفحة التصنيف)، بقواعد صفحة الصنف نفسها. لون للمقطع
+     * متغيّر فيه (ولو معطّلاً) لا يُكرر، ولا يُلمس ما سواه.
+     *
+     * @param  iterable<CategoryFinish>  $groups  مجموعات من تصنيف المقطع، محمّلة بـ category.translations و finish.attributeValue
+     * @return int عدد المتغيرات المنشأة
+     */
+    public function addColourVariations(Product $product, iterable $groups, string $locale, int $userId): int
+    {
+        if ($product->pricing_type !== 'weight') {
+            return 0;
+        }
+
+        $existing = $product->variations()->get()->keyBy('id');
+        $has = $existing->pluck('category_finish_id')->filter()->map(fn ($id) => (int) $id)->all();
+        $categoryIds = $product->categories()->pluck((new Category)->getTable().'.id')->map(fn ($id) => (int) $id)->all();
+        $created = 0;
+
+        foreach ($groups as $group) {
+            if (in_array((int) $group->id, $has, true)) {
+                continue;
+            }
+
+            $this->saveVariation($product, ['category_finish_id' => $group->id, 'is_active' => true], $existing, $group, $categoryIds, $locale, $userId);
+            $has[] = (int) $group->id;
+            $created++;
+        }
+
+        return $created;
+    }
+
+    /**
+     * يحفظ متغيّراً واحداً (موجوداً في $existing او جديداً او محذوفاً بنفس الرابط فيُستعاد).
+     *
+     * @param  array<string, mixed>  $row
+     * @param  \Illuminate\Support\Collection<int, Product>  $existing  متغيرات الصنف بمعرّفاتها
+     * @param  list<int>  $categoryIds  تصنيفات الصنف
+     */
+    private function saveVariation(Product $product, array $row, \Illuminate\Support\Collection $existing, ?CategoryFinish $group, array $categoryIds, string $locale, int $userId): Product
+    {
+        $isWeight = $product->pricing_type === 'weight';
+        $id = filled($row['id'] ?? null) ? (int) $row['id'] : null;
+
+        $valueIds = $group
+            ? array_filter([(int) $group->finish->attribute_value_id])
+            : collect((array) ($row['attribute_values'] ?? []))->filter(fn ($value) => filled($value))->map(fn ($value) => (int) $value)->unique()->values()->all();
+        $name = match (true) {
+            $group !== null => $product->name.' - '.$group->labelFor($categoryIds),
+            filled($row['name'] ?? null) => (string) $row['name'],
+            default => $this->variationName((string) $product->name, $valueIds),
+        };
+
+        $fields = [
+            ...Arr::only($row, self::VARIATION_COLUMNS),
+            ...$product->only(self::INHERITED_COLUMNS),
+            'finish_id' => $group ? $group->finish_id : $this->finishOf($valueIds),
+            'category_finish_id' => $group?->id,
+        ];
+        $fields['parent_id'] = $product->id;
+        $fields['base_price'] = $isWeight ? 0 : ($fields['base_price'] ?? 0);
+        $fields['is_active'] = (int) ($row['is_active'] ?? true);
+
+        if (blank($fields['sku'] ?? null)) {
+            unset($fields['sku']);
+        }
+
+        $slug = Str::slug(filled($row['slug'] ?? null) ? (string) $row['slug'] : $name);
+
+        if ($id && $existing->has($id)) {
+            $variation = $existing->get($id);
+            $fields['slug'] = $this->uniqueSlug($slug, $id);
+        } elseif ($trashed = Product::onlyTrashed()->where('slug', $slug)->where('parent_id', $product->id)->first()) {
+            $trashed->restore();
+            $variation = $trashed;
+            $fields['slug'] = $slug;
+        } else {
+            $variation = $this->products->query()->newModelInstance();
+            $fields = [
+                'manage_stock' => 1,
+                'stock_status' => 'in_stock',
+                'is_featured' => 0,
+                'is_digital' => 0,
+                ...$fields,
+                'slug' => $this->uniqueSlug($slug),
+                'created_by' => $userId,
+            ];
+        }
+
+        $variation->fill($fields);
+        $variation->translateOrNew($locale)->fill([
+            'name' => $name,
+            'short_description' => $row['short_description'] ?? null,
+            'description' => $row['description'] ?? null,
+        ]);
+        $variation->save();
+
+        if ($valueIds !== []) {
+            $variation->attributeValues()->sync($valueIds);
+        }
+
+        // لون صنف الوزن في تصنيف ابيه دائماً؛ متغيّر الصنف العادي له تصنيفه في صفه.
+        if ($isWeight) {
+            $variation->categories()->sync($categoryIds);
+        } elseif (! empty($row['category_id'])) {
+            $variation->categories()->sync(array_map('intval', (array) $row['category_id']));
+        }
+
+        $this->saveMedia($variation, $row);
+
+        return $variation;
     }
 
     /**

@@ -41,7 +41,7 @@ const counted = (label: string, count: number): string => (count ? `${label} (${
 const tabs = computed(() =>
     [
         { value: 'general', label: t('General'), shown: true },
-        { value: 'variations', label: counted(isWeight(props.form) ? t('Colours') : t('Variations'), props.form.variations.length), shown: !isService(props.form) },
+        { value: 'variations', label: counted(isWeight(props.form) ? t('Colour variants') : t('Variations'), props.form.variations.length), shown: !isService(props.form) },
         { value: 'price', label: t('Price'), shown: true },
         { value: 'inventory', label: t('Inventory'), shown: !isService(props.form) },
         { value: 'accessories', label: counted(t('Accessories'), props.form.accessories.length), shown: true },

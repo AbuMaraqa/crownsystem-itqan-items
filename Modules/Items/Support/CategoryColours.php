@@ -2,6 +2,7 @@
 
 namespace Modules\Items\Support;
 
+use Illuminate\Database\Eloquent\Builder;
 use Modules\Accounting\Support\Number;
 use Modules\Items\Entities\Category;
 use Modules\Items\Entities\CategoryFinish;
@@ -63,9 +64,10 @@ final class CategoryColours
 
     /**
      * جدول «الألوان وأسعار الكيلو» في صفحة التصنيف: كل ألوانه (والمعطّلة) بسعر البيع والشراء في
-     * كل قائمة، وعدد الاصناف على كل لون (اللون الذي عليه اصناف لا يُحذف).
+     * كل قائمة، وعدد الاصناف على كل لون (اللون الذي عليه اصناف لا يُحذف)، وعدد مقاطع التصنيف التي
+     * ليس لها متغيّر بهذا اللون (missing؛ «بلا لون» لا متغيرات له).
      *
-     * @return list<array{id: int, finish_id: int, name: string, code: string, swatch: ?string, is_active: bool, used: int, prices: array<int, array{sell: ?string, buy: ?string}>}>
+     * @return list<array{id: int, finish_id: int, name: string, code: string, swatch: ?string, is_active: bool, used: int, missing: int, prices: array<int, array{sell: ?string, buy: ?string}>}>
      */
     public static function forCategory(Category $category): array
     {
@@ -74,6 +76,14 @@ final class CategoryColours
             ->groupBy('category_finish_id')
             ->selectRaw('category_finish_id, COUNT(*) as items')
             ->pluck('items', 'category_finish_id');
+        $profiles = self::profiles($category);
+        $total = (clone $profiles)->count();
+        $covered = Product::query()
+            ->whereIn('parent_id', (clone $profiles)->select('id'))
+            ->whereIn('category_finish_id', $category->categoryFinishes()->select('id'))
+            ->groupBy('category_finish_id')
+            ->selectRaw('category_finish_id, COUNT(DISTINCT parent_id) as profiles')
+            ->pluck('profiles', 'category_finish_id');
         $money = fn ($value): ?string => $value === null ? null : Number::money($value);
 
         return $category->categoryFinishes()
@@ -88,12 +98,27 @@ final class CategoryColours
                 'swatch' => $group->finish?->attributeValue?->color_code ?: null,
                 'is_active' => (bool) $group->is_active,
                 'used' => (int) ($used[$group->id] ?? 0),
+                'missing' => $group->finish?->is_system ? 0 : max(0, $total - (int) ($covered[$group->id] ?? 0)),
                 'prices' => $group->prices->mapWithKeys(fn ($price) => [
                     (int) $price->price_list_id => ['sell' => $money($price->sell_price), 'buy' => $money($price->buy_price)],
                 ])->all(),
             ])
             ->values()
             ->all();
+    }
+
+    /**
+     * مقاطع التصنيف التي يُنشأ لها متغيّر بكل لون من ألوانه: اصناف الوزن المفعّلة فيه بلا اب.
+     *
+     * @return Builder<Product>
+     */
+    public static function profiles(Category $category): Builder
+    {
+        return Product::query()
+            ->whereNull('parent_id')
+            ->where('pricing_type', 'weight')
+            ->where('is_active', 1)
+            ->whereHas('categories', fn ($query) => $query->whereKey($category->id));
     }
 
     /**

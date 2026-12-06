@@ -34,6 +34,7 @@ class CategoryColoursRequest extends FormRequest
             'rows.*.finish_id' => ['nullable', 'required_without:rows.*.name', 'integer', 'distinct', Rule::exists((new Finish)->getTable(), 'id')->whereNull('deleted_at')],
             'rows.*.name' => ['nullable', 'required_without:rows.*.finish_id', 'string', 'max:100'],
             'rows.*.is_active' => ['boolean'],
+            'create_variants' => ['sometimes', 'boolean'],
             'rows.*.prices' => ['array'],
             'rows.*.prices.*.sell' => self::PRICE,
             'rows.*.prices.*.buy' => self::PRICE,
