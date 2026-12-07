@@ -25,7 +25,6 @@
     "Currency is required": "العملة مطلوبة",
     "Currency must be a string": "العملة يجب أن تكون نص",
     "Phone Code must be a string": "كود الهاتف يجب أن يكون نص",
-    "Code": "الكود",
     "Phone Code": "كود الهاتف",
     "Currency": "العملة",
 
