@@ -9,8 +9,8 @@ import { useItemTree } from './useItemTree';
 
 /**
  * A category of the items tree with its number and name, as in the old system; under it its
- * sub-categories then its items, and a main item opens on its pieces. Right-click or the ⋮ button
- * opens the node's menu; a double click opens its card.
+ * sub-categories then its items, and an item opens on its colour items. Right-click or the ⋮ button
+ * opens the node's menu; a double click opens its card (a colour item: its item's card, on the colours).
  */
 defineOptions({ name: 'ItemTreeCategory' });
 
@@ -78,21 +78,21 @@ function onKey(event: KeyboardEvent, open: () => void, card: () => void): void {
                     :style="indent(level + 1)"
                     tabindex="0"
                     role="treeitem"
-                    :aria-expanded="product.has_sub_products ? tree.expandedProducts.value.has(product.id) : undefined"
+                    :aria-expanded="product.has_colours ? tree.expandedProducts.value.has(product.id) : undefined"
                     :title="t('Double-click to open the item card')"
-                    @click="product.has_sub_products ? tree.toggleProduct(product.id, node.id) : tree.selectProduct(product.id, { categoryId: node.id })"
+                    @click="product.has_colours ? tree.toggleProduct(product.id, node.id) : tree.selectProduct(product.id, { categoryId: node.id })"
                     @dblclick="actions.openItemCard(product.id)"
                     @contextmenu.prevent.stop="actions.openMenu($event, 'product', product.id)"
-                    @keydown="onKey($event, () => (product.has_sub_products ? tree.toggleProduct(product.id, node.id) : tree.selectProduct(product.id, { categoryId: node.id })), () => actions.openItemCard(product.id))"
+                    @keydown="onKey($event, () => (product.has_colours ? tree.toggleProduct(product.id, node.id) : tree.selectProduct(product.id, { categoryId: node.id })), () => actions.openItemCard(product.id))"
                 >
-                    <span v-if="product.has_sub_products" class="inline-flex size-4 shrink-0 items-center justify-center rounded-sm border border-current/30 opacity-70">
+                    <span v-if="product.has_colours" class="inline-flex size-4 shrink-0 items-center justify-center rounded-sm border border-current/30 opacity-70">
                         <span v-if="tree.loading.value.has(`p${product.id}`)" class="size-2.5 animate-spin rounded-full border border-current border-e-transparent" />
                         <MinusSmall v-else-if="tree.expandedProducts.value.has(product.id)" class="size-3.5" />
                         <PlusSmall v-else class="size-3.5" />
                     </span>
                     <span v-else class="w-4 shrink-0 text-center opacity-40" aria-hidden="true">┄</span>
                     <bdi class="shrink-0 font-mono text-xs opacity-70" dir="ltr">{{ product.sku }}</bdi>
-                    <span class="min-w-0 flex-1 truncate" :class="{ 'font-medium': product.has_sub_products }">{{ product.name }}</span>
+                    <span class="min-w-0 flex-1 truncate" :class="{ 'font-medium': product.has_colours }">{{ product.name }}</span>
                     <button
                         type="button"
                         data-node-menu
@@ -104,30 +104,30 @@ function onKey(event: KeyboardEvent, open: () => void, card: () => void): void {
                     </button>
                 </div>
 
-                <!-- The pieces inside their main item. -->
+                <!-- The colour items under their item; a colour is edited on its item's card. -->
                 <template v-if="tree.expandedProducts.value.has(product.id)">
                     <div
-                        v-for="piece in tree.pieces.get(product.id) ?? []"
-                        :key="`s${piece.id}`"
-                        :class="[rowClass(`p${piece.id}`), 'py-0.5 text-[13px]']"
+                        v-for="colour in tree.colours.get(product.id) ?? []"
+                        :key="`s${colour.id}`"
+                        :class="[rowClass(`p${colour.id}`), 'py-0.5 text-[13px]']"
                         :style="indent(level + 2)"
                         tabindex="0"
                         role="treeitem"
                         :title="t('Double-click to open the item card')"
-                        @click="tree.selectProduct(piece.id, { mainId: product.id })"
-                        @dblclick="actions.openItemCard(piece.id)"
-                        @contextmenu.prevent.stop="actions.openMenu($event, 'product', piece.id)"
-                        @keydown="onKey($event, () => tree.selectProduct(piece.id, { mainId: product.id }), () => actions.openItemCard(piece.id))"
+                        @click="tree.selectProduct(colour.id, { parentId: product.id })"
+                        @dblclick="actions.openItemCard(product.id, 'variations')"
+                        @contextmenu.prevent.stop="actions.openMenu($event, 'product', colour.id)"
+                        @keydown="onKey($event, () => tree.selectProduct(colour.id, { parentId: product.id }), () => actions.openItemCard(product.id, 'variations'))"
                     >
                         <span class="w-4 shrink-0 text-center opacity-40" aria-hidden="true">┄</span>
-                        <bdi class="shrink-0 font-mono text-xs opacity-70" dir="ltr">{{ piece.sku }}</bdi>
-                        <span class="min-w-0 flex-1 truncate">{{ piece.name }}</span>
+                        <bdi class="shrink-0 font-mono text-xs opacity-70" dir="ltr">{{ colour.sku }}</bdi>
+                        <span class="min-w-0 flex-1 truncate">{{ colour.name }}</span>
                         <button
                             type="button"
                             data-node-menu
                             class="inline-flex size-6 shrink-0 items-center justify-center rounded opacity-60 hover:bg-black/10 hover:opacity-100 focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-70"
                             :aria-label="t('Actions')"
-                            @click.stop="actions.openMenu($event, 'product', piece.id)"
+                            @click.stop="actions.openMenu($event, 'product', colour.id)"
                         >
                             <MoreVertical class="size-4" />
                         </button>

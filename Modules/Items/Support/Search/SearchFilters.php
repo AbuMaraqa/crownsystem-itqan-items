@@ -66,17 +66,11 @@ final class SearchFilters
             $pivot = config('items.table_prefix').'products_categories';
             $categoryIds = $this->categoryIds ?: [0];
 
-            // الصنف الفرعي يتبع تصنيف صنفه الرئيسي وان لم يُربط به.
-            $query->where(fn ($query) => $query
-                ->whereExists(fn (Builder $exists) => $exists
-                    ->selectRaw('1')
-                    ->from($pivot.' as filter_pivot')
-                    ->whereColumn('filter_pivot.product_id', $table.'.id')
-                    ->whereIn('filter_pivot.category_id', $categoryIds))
-                ->orWhereIn($table.'.main_product_id', fn (Builder $mains) => $mains
-                    ->select('product_id')
-                    ->from($pivot)
-                    ->whereIn('category_id', $categoryIds)));
+            $query->whereExists(fn (Builder $exists) => $exists
+                ->selectRaw('1')
+                ->from($pivot.' as filter_pivot')
+                ->whereColumn('filter_pivot.product_id', $table.'.id')
+                ->whereIn('filter_pivot.category_id', $categoryIds));
         }
     }
 }

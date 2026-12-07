@@ -149,8 +149,6 @@ class ProductRepository extends BaseEloquentRepository implements ProductReposit
     public function lookup(string $type, string $search, ?int $exclude = null): array
     {
         $labels = match ($type) {
-            // الصنف الرئيسي يحمل سعر الكيلوغرام، فلا تُعرض الا اصناف الوزن.
-            'main' => ProductSearch::options($search, self::LOOKUP_LIMIT, 'weight'),
             // الملحق صنف مخزني يدخل جدول الاصناف في طلبية البيع؛ الخدمات لها قسمها.
             'goods' => ProductSearch::options($search, self::LOOKUP_LIMIT, itemType: ItemType::GOODS->value),
             default => ProductSearch::options($search, self::LOOKUP_LIMIT),

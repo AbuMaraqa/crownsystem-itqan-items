@@ -36,13 +36,11 @@ final class ItemSearch
         }
 
         $found = self::find($term, limit: $limit);
-        // الصنف الرئيسي القديم لا يُختار: المخزون على أصنافه الفرعية.
-        $mains = array_flip(ProductSearch::idsWithSubProducts(array_keys($found['codes'])));
         $coded = array_map(fn (array $item): array => [
             'value' => $item['id'],
             'label' => $item['label'].(filled($item['group_label']) ? ' · '.$item['group_label'] : ''),
             'exact' => true,
-        ], self::expand(array_diff_key($found['codes'], $mains)));
+        ], self::expand($found['codes']));
         $groups = array_map(fn (array $group): array => [
             'value' => 'group-'.$group['id'],
             'label' => $group['label'],
@@ -200,7 +198,7 @@ final class ItemSearch
     }
 
     /**
-     * بلا مجموعة ولا ألوان ولا أصناف فرعية قديمة: لا طريق اليها غير اسمها.
+     * بلا لون تصنيف ولا أصناف ألوان: لا طريق اليها غير اسمها.
      *
      * @param  array<int, int>  $ids
      * @return array<int, int>
@@ -214,7 +212,7 @@ final class ItemSearch
         $coloured = Product::query()->whereIn('parent_id', $ids)->whereNotNull('category_finish_id')->pluck('parent_id')->all();
         $grouped = Product::query()->whereKey($ids)->whereNotNull('category_finish_id')->pluck('id')->all();
 
-        return array_values(array_diff($ids, $coloured, $grouped, ProductSearch::idsWithSubProducts($ids)));
+        return array_values(array_diff($ids, $coloured, $grouped));
     }
 
     /**

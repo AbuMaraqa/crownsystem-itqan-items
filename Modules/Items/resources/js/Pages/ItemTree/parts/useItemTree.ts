@@ -3,7 +3,7 @@ import { computed, inject, provide, reactive, ref, shallowRef, type InjectionKey
 
 import { route } from '@/lib/route';
 
-import { getJson, type CategoryChildren, type NodeKind, type RowsResponse, type SearchSummary, type TreeCategory, type TreePiece, type TreeRow } from './types';
+import { getJson, type CategoryChildren, type NodeKind, type RowsResponse, type SearchSummary, type TreeCategory, type TreeColour, type TreeRow } from './types';
 
 export interface TreeFilters {
     q: string;
@@ -13,7 +13,7 @@ export interface TreeFilters {
 
 /**
  * The state of the items tree page, shared by the tree, the table and the windows: the tree loads
- * lazily (a category's children and items only when it opens, a main item's pieces only when it
+ * lazily (a category's children and items only when it opens, an item's colour items only when it
  * opens), the table shows the chosen node (the node itself as a dark header row, then its children)
  * or the search results.
  */
@@ -22,7 +22,7 @@ export function createItemTree(initialRoots: TreeCategory[], filters: TreeFilter
     const expandedCategories = ref(new Set<number>());
     const expandedProducts = ref(new Set<number>());
     const children = reactive(new Map<number, CategoryChildren & { limit: number }>());
-    const pieces = reactive(new Map<number, TreePiece[]>());
+    const colours = reactive(new Map<number, TreeColour[]>());
     const loading = ref(new Set<string>());
 
     const activeNode = ref<string | null>(null);
@@ -76,11 +76,11 @@ export function createItemTree(initialRoots: TreeCategory[], filters: TreeFilter
         }
     }
 
-    async function loadPieces(productId: number): Promise<void> {
+    async function loadColours(productId: number): Promise<void> {
         busy(`p${productId}`, true);
 
         try {
-            pieces.set(productId, await getJson<TreePiece[]>(route('products.tree.pieces', productId)));
+            colours.set(productId, await getJson<TreeColour[]>(route('products.tree.colours', productId)));
         } finally {
             busy(`p${productId}`, false);
         }
@@ -99,9 +99,9 @@ export function createItemTree(initialRoots: TreeCategory[], filters: TreeFilter
         const open = !expandedProducts.value.has(productId);
         expandedProducts.value = toggled(expandedProducts.value, productId, open);
 
-        if (open && !pieces.has(productId)) void loadPieces(productId);
+        if (open && !colours.has(productId)) void loadColours(productId);
 
-        selectProduct(productId, { categoryId, isMain: true });
+        selectProduct(productId, { categoryId, hasColours: true });
     }
 
     function showMoreInTree(categoryId: number): void {
@@ -126,18 +126,17 @@ export function createItemTree(initialRoots: TreeCategory[], filters: TreeFilter
     }
 
     /**
-     * An item picked in the tree. A main item shows its pieces; another item is shown among its
-     * siblings in the node it was picked from (the category, or the main item `mainId`).
+     * An item picked in the tree. An item with colour items shows them; another item is shown among
+     * its siblings in the node it was picked from (the category, or the item `parentId` of a colour).
      */
-    function selectProduct(productId: number, context: { categoryId?: number | null; mainId?: number | null; isMain?: boolean; ownMainId?: number | null }): void {
+    function selectProduct(productId: number, context: { categoryId?: number | null; parentId?: number | null; hasColours?: boolean }): void {
         activeNode.value = `p${productId}`;
         highlightedId.value = productId;
         highlightedCategoryId.value = null;
         resetTable();
 
-        if (context.isMain) selectedProductId.value = productId;
-        else if (context.mainId) selectedProductId.value = context.mainId;
-        else if (!context.categoryId && context.ownMainId) selectedProductId.value = context.ownMainId;
+        if (context.hasColours) selectedProductId.value = productId;
+        else if (context.parentId) selectedProductId.value = context.parentId;
         else selectedProductId.value = null;
 
         if (context.categoryId) selectedCategoryId.value = context.categoryId;
@@ -172,7 +171,7 @@ export function createItemTree(initialRoots: TreeCategory[], filters: TreeFilter
         expandedCategories.value = new Set();
         expandedProducts.value = new Set();
         children.clear();
-        pieces.clear();
+        colours.clear();
         activeNode.value = null;
         selectedCategoryId.value = null;
         selectedProductId.value = null;
@@ -275,17 +274,17 @@ export function createItemTree(initialRoots: TreeCategory[], filters: TreeFilter
         return header && header.is_header && header.kind === 'category' && header.id === selectedCategoryId.value ? { code: header.sku, name: header.name ?? '' } : null;
     });
 
-    /** After a write: the open branches, the open main items and the table load again. */
+    /** After a write: the open branches, the open items and the table load again. */
     async function refresh(): Promise<void> {
         await Promise.all([
             ...[...children.keys()].filter((id) => expandedCategories.value.has(id)).map((id) => loadChildren(id)),
-            ...[...pieces.keys()].filter((id) => expandedProducts.value.has(id)).map((id) => loadPieces(id)),
+            ...[...colours.keys()].filter((id) => expandedProducts.value.has(id)).map((id) => loadColours(id)),
             loadRows(),
         ]);
 
         // Closed branches load fresh when they open again.
         for (const id of [...children.keys()]) if (!expandedCategories.value.has(id)) children.delete(id);
-        for (const id of [...pieces.keys()]) if (!expandedProducts.value.has(id)) pieces.delete(id);
+        for (const id of [...colours.keys()]) if (!expandedProducts.value.has(id)) colours.delete(id);
     }
 
     function menuKindOf(row: TreeRow): NodeKind {
@@ -298,7 +297,7 @@ export function createItemTree(initialRoots: TreeCategory[], filters: TreeFilter
         expandedCategories,
         expandedProducts,
         children,
-        pieces,
+        colours,
         loading,
         activeNode,
         selectedCategoryId,
@@ -339,7 +338,7 @@ export type ItemTree = ReturnType<typeof createItemTree>;
 /** The page's handlers the tree nodes call: menus, cards. */
 export interface ItemTreeActions {
     openMenu: (event: MouseEvent, kind: NodeKind, id?: number | null) => void;
-    openItemCard: (productId: number) => void;
+    openItemCard: (productId: number, tab?: string) => void;
     openCategoryNode: (categoryId: number) => void;
 }
 

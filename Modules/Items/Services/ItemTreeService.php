@@ -4,7 +4,6 @@ namespace Modules\Items\Services;
 
 use DomainException;
 use Illuminate\Contracts\Auth\Access\Authorizable;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Modules\Items\Entities\Category;
@@ -15,99 +14,52 @@ use Modules\Items\Support\ItemCode;
 use Modules\Items\Support\Search\ItemsSearchIndex;
 
 /**
- * عمليات شجرة الاصناف كما في النظام القديم: النقل، ونسخ الصنف الرئيسي بمقاطعه، والحذف.
- * الصلاحيات في الصفحة التي تستدعيها، وكل عملية في معاملة واحدة.
- *
- * الصنف الرئيسي في الشجرة قد يكون له "توأم" فئة (رقمها رقمه)، فالاثنان عقدة واحدة.
+ * عمليات شجرة الاصناف كما في النظام القديم: النقل والحذف. الشجرة: التصنيف ← الصنف (المقطع)
+ * ← أصناف ألوانه (parent_id)، ولا صنف رئيسي. الصلاحيات في الصفحة التي تستدعيها، وكل عملية في
+ * معاملة واحدة.
  */
 class ItemTreeService
 {
     /**
-     * صنف الوزن الذي ليس مقطعاً رئيسي، ولو بلا مقاطع بعد (a_al في النظام القديم).
+     * صنف اللون: ابن صنفه (parent_id)، يتبعه في تصنيفه ورقمه.
      */
-    public function isMain(Product $product): bool
+    public function isColour(Product $product): bool
     {
-        return blank($product->main_product_id)
-            && ($product->pricing_type === 'weight' || Product::query()->where('main_product_id', $product->id)->exists());
-    }
-
-    public function isPiece(Product $product): bool
-    {
-        return filled($product->main_product_id);
-    }
-
-    public function twinOf(Category $category): ?Product
-    {
-        if (blank($category->code)) {
-            return null;
-        }
-
-        return Product::query()
-            ->where('sku', $category->code)
-            ->whereNull('parent_id')
-            ->whereNull('main_product_id')
-            ->whereHas('categories', fn ($query) => $query->where((new Category)->getTable().'.id', $category->id))
-            ->first();
+        return filled($product->parent_id);
     }
 
     /**
-     * الفئة التي هذا الصنف توأمها، ان وُجدت.
+     * للصنف أصناف ألوان تحته.
      */
-    public function twinCategoryOf(Product $product): ?Category
+    public function hasColours(Product $product): bool
     {
-        return $product->categories()->where('code', $product->sku)->first();
+        return Product::query()->where('parent_id', $product->id)->exists();
     }
 
     /**
-     * التوأم لعدة فئات باستعلام واحد: صنف مرتبط بالفئة رقمه رقمها وليس فرعياً لغيره.
+     * أيّ من الأصناف المعطاة له أصناف ألوان، باستعلام واحد.
      *
-     * @param  iterable<Category>  $categories
-     * @return array<int, int> معرّف التوأم مفهرساً بمعرّف الفئة
+     * @param  array<int, int>  $ids
+     * @return array<int, true> مفهرساً بمعرّف الصنف
      */
-    public function twinIds(iterable $categories): array
+    public function colouredIds(array $ids): array
     {
-        $codes = collect($categories)
-            ->filter(fn (Category $category): bool => filled($category->code))
-            ->mapWithKeys(fn (Category $category): array => [(int) $category->id => (string) $category->code]);
-
-        if ($codes->isEmpty()) {
+        if ($ids === []) {
             return [];
         }
 
-        $prefix = config('items.table_prefix');
-
-        $rows = DB::table($prefix.'products as products')
-            ->join($prefix.'products_categories as pivot', 'pivot.product_id', '=', 'products.id')
-            ->whereIn('pivot.category_id', $codes->keys()->all())
-            ->whereIn('products.sku', $codes->values()->unique()->all())
-            ->whereNull('products.parent_id')
-            ->whereNull('products.main_product_id')
-            ->whereNull('products.deleted_at')
-            ->get(['pivot.category_id', 'products.id', 'products.sku']);
-
-        $twins = [];
-
-        foreach ($rows as $row) {
-            if (($codes[(int) $row->category_id] ?? null) === (string) $row->sku) {
-                $twins[(int) $row->category_id] = (int) $row->id;
-            }
-        }
-
-        return $twins;
-    }
-
-    public function twinIdOf(?int $categoryId): ?int
-    {
-        $category = $categoryId ? Category::query()->select(['id', 'code'])->find($categoryId) : null;
-
-        return $category ? ($this->twinIds([$category])[$category->id] ?? null) : null;
+        return Product::query()
+            ->whereIn('parent_id', $ids)
+            ->distinct()
+            ->pluck('parent_id')
+            ->mapWithKeys(fn ($id): array => [(int) $id => true])
+            ->all();
     }
 
     /* ---------- قائمة الزر الايمن ---------- */
 
     /**
-     * العقدة بنوعها: root، او category، او main (صنف رئيسي او فئة لها توأم فتُعامل معاملته)،
-     * او piece، او item. null اذا لم توجد.
+     * العقدة بنوعها: root، او category، او item (صنف)، او colour (صنف لون). null اذا لم توجد.
      *
      * @param  string  $kind  root او category او product
      * @return array{type: string, category: Category|null, product: Product|null}|null
@@ -121,13 +73,7 @@ class ItemTreeService
         if ($kind === 'category') {
             $category = $id ? Category::query()->find($id) : null;
 
-            if (! $category) {
-                return null;
-            }
-
-            $twin = $this->twinOf($category);
-
-            return ['type' => $twin ? 'main' : 'category', 'category' => $category, 'product' => $twin];
+            return $category ? ['type' => 'category', 'category' => $category, 'product' => null] : null;
         }
 
         $product = $kind === 'product' && $id ? Product::query()->find($id) : null;
@@ -136,13 +82,7 @@ class ItemTreeService
             return null;
         }
 
-        $type = match (true) {
-            $this->isPiece($product) => 'piece',
-            $this->isMain($product) => 'main',
-            default => 'item',
-        };
-
-        return ['type' => $type, 'category' => null, 'product' => $product];
+        return ['type' => $this->isColour($product) ? 'colour' : 'item', 'category' => null, 'product' => $product];
     }
 
     /**
@@ -165,14 +105,14 @@ class ItemTreeService
                 ['move', __('Move'), null],
                 ['stock_report', __('Stock Balances'), null],
             ],
-            'main' => [
+            // صنف اللون يتبع صنفه، وصنف له ألوان يبقى في تصنيفه (ألوانه من ألوان التصنيف).
+            'colour' => [['edit', __('Edit'), null], $delete, ['movement', __('Item Movement'), null]],
+            default => [
                 ['edit', __('Edit'), null],
-                ['copy', __('Copy with Pieces'), __('Copy this main item with all its pieces?')],
                 $delete,
+                ...($this->hasColours($node['product']) ? [] : [['move', __('Move'), null]]),
                 ['movement', __('Item Movement'), null],
             ],
-            'piece' => [['edit', __('Edit'), null], $delete, ['movement', __('Item Movement'), null]],
-            default => [['edit', __('Edit'), null], $delete, ['move', __('Move'), null], ['movement', __('Item Movement'), null]],
         };
 
         return collect($commands)
@@ -203,7 +143,7 @@ class ItemTreeService
 
         return match ($action) {
             'add_category' => 'Category Create',
-            'add_item', 'copy' => 'Product Create',
+            'add_item' => 'Product Create',
             'edit', 'move' => $isCategory ? 'Category Update' : 'Product Update',
             'delete' => $isCategory ? 'Category Delete' : 'Product Delete',
             'movement' => 'Stock Item Card View',
@@ -217,12 +157,13 @@ class ItemTreeService
     }
 
     /**
-     * نقل صنف عادي الى فئة: رقم جديد تحتها. الصنف الرئيسي والمقطع لا يُنقلان.
+     * نقل صنف الى تصنيف: رقم جديد تحته. صنف اللون يتبع صنفه، والصنف الذي له ألوان لا يُنقل:
+     * كل لون في لون تصنيفه (التصنيف × اللون) وعليه كيلوه وسعره.
      */
     public function moveProduct(Product $product, Category $target): Product
     {
-        if ($this->isPiece($product) || $this->isMain($product)) {
-            throw new DomainException(__('Main items and their pieces cannot be moved.'));
+        if ($this->isColour($product) || $this->hasColours($product)) {
+            throw new DomainException(__('Colour items, and items that have them, cannot be moved.'));
         }
 
         $this->assertTargetAcceptsChildren($target);
@@ -243,10 +184,6 @@ class ItemTreeService
      */
     public function moveCategory(Category $category, ?Category $target): Category
     {
-        if ($this->twinOf($category)) {
-            throw new DomainException(__('Main items and their pieces cannot be moved.'));
-        }
-
         if ($target) {
             $this->assertTargetAcceptsChildren($target);
 
@@ -273,65 +210,15 @@ class ItemTreeService
     }
 
     /**
-     * صنف رئيسي جديد برقم جديد، وكل مقاطعه بارقام جديدة وبالباركودات نفسها (قد تتكرر)،
-     * بلا رصيد ولا مستندات. الصنف الذي له توأم فئة تُنشأ له فئة توأم جديدة.
-     */
-    public function copyMain(Product $main): Product
-    {
-        if (! $this->isMain($main)) {
-            throw new DomainException(__('Only a main item can be copied with its pieces.'));
-        }
-
-        return DB::transaction(function () use ($main): Product {
-            $twin = $this->twinCategoryOf($main);
-            $categoryIds = $main->categories()->pluck((new Category)->getTable().'.id')->all();
-
-            if ($twin) {
-                $newTwin = new Category([
-                    'slug' => 'cat-'.Str::lower(Str::random(10)),
-                    'status' => $twin->status ?? CategoryStatus::ACTIVE,
-                    'parent_id' => $twin->parent_id,
-                    'sort_order' => $twin->sort_order,
-                    'created_by' => auth()->id(),
-                ]);
-                $newTwin->save();
-
-                foreach ($twin->translations as $translation) {
-                    $newTwin->translateOrNew($translation->locale)->name = $translation->name.' - '.__('Copy');
-                }
-
-                $newTwin->save();
-
-                $sku = $newTwin->code;
-                $categoryIds = [$newTwin->id];
-            } else {
-                $parentCode = $main->categories()->value('code');
-                $sku = filled($parentCode) ? $this->nextCode($parentCode) : null;
-            }
-
-            $copy = $this->replicate($main, $sku, null, $categoryIds, ' - '.__('Copy'));
-
-            Product::query()
-                ->with(['translations', 'productBarcodes'])
-                ->where('main_product_id', $main->id)
-                ->orderBy('sku')
-                ->get()
-                ->each(fn (Product $piece) => $this->replicate($piece, $this->nextCode($copy->sku), $copy->id, $categoryIds));
-
-            return $copy;
-        });
-    }
-
-    /**
-     * حذف صنف كما في النظام القديم: رئيسي له مقاطع ممنوع، وله حركات ورصيد ممنوع، وله
+     * حذف صنف كما في النظام القديم: صنف له أصناف ألوان ممنوع، وله حركات ورصيد ممنوع، وله
      * حركات بلا رصيد يُعطَّل ويُفرَّغ باركوده، وبلا حركات يُحذف.
      *
      * @return string deleted او deactivated
      */
     public function removeProduct(Product $product): string
     {
-        if (Product::query()->where('main_product_id', $product->id)->exists()) {
-            throw new DomainException(__('Remove the sub-items of this main item first.'));
+        if ($this->hasColours($product)) {
+            throw new DomainException(__('Remove the colour items of this item first.'));
         }
 
         if ($product->hasDocumentLines()) {
@@ -347,17 +234,7 @@ class ItemTreeService
             return 'deactivated';
         }
 
-        DB::transaction(function () use ($product): void {
-            $twin = $this->twinCategoryOf($product);
-
-            // المقطع المحذوف لا يبقى مانعاً لحذف رئيسيه (deletionBlocker يعدّ المحذوف).
-            $product->update(['main_product_id' => null]);
-            $product->delete();
-
-            if ($twin && ! $twin->allChildren()->exists() && ! $twin->products()->exists()) {
-                $twin->delete();
-            }
-        });
+        $product->delete();
 
         return 'deleted';
     }
@@ -397,21 +274,14 @@ class ItemTreeService
     }
 
     /**
+     * رقم جديد للتصنيف ولكل ما تحته. أصناف الألوان تبقى بأرقامها، فهي مربوطة بصنفها.
+     *
      * @param  array<int, int>  $changed  الاصناف التي تغيّر رقمها، لتحديث فهرس البحث
      */
     private function recodeCategory(Category $category, string $code, array &$changed): void
     {
-        $twin = $this->twinOf($category);
-
         $category->code = $code;
         $category->save();
-
-        if ($twin) {
-            $twin->sku = $code;
-            $twin->save();
-            $changed[] = (int) $twin->id;
-            $this->recodePieces($twin, $changed);
-        }
 
         Category::query()
             ->where('parent_id', $category->id)
@@ -419,96 +289,20 @@ class ItemTreeService
             ->get()
             ->each(fn (Category $child) => $this->recodeCategory($child, $this->nextCode($code), $changed));
 
-        $this->directProducts($category, $twin)->each(function (Product $product) use ($code, &$changed): void {
-            $product->sku = $this->nextCode($code);
-            $product->save();
-            $changed[] = (int) $product->id;
-            $this->recodePieces($product, $changed);
-        });
-    }
-
-    /**
-     * @param  array<int, int>  $changed
-     */
-    private function recodePieces(Product $main, array &$changed): void
-    {
         Product::query()
-            ->where('main_product_id', $main->id)
-            ->orderBy('sku')
-            ->get()
-            ->each(function (Product $piece) use ($main, &$changed): void {
-                $piece->sku = $this->nextCode($main->sku);
-                $piece->save();
-                $changed[] = (int) $piece->id;
-            });
-    }
-
-    /**
-     * @return Collection<int, Product>
-     */
-    private function directProducts(Category $category, ?Product $twin): Collection
-    {
-        return Product::query()
             ->whereNull('parent_id')
-            ->whereNull('main_product_id')
-            ->when($twin, fn ($query) => $query->whereKeyNot($twin->id))
             ->whereHas('categories', fn ($query) => $query->where((new Category)->getTable().'.id', $category->id))
             ->orderBy('sku')
-            ->get();
-    }
-
-    /**
-     * @param  array<int, int|string>  $categoryIds
-     */
-    private function replicate(Product $source, ?string $sku, ?int $mainId, array $categoryIds, string $nameSuffix = ''): Product
-    {
-        $copy = $source->replicate(['slug', 'sku', 'main_product_id', 'stock_quantity', 'stock_weight', 'meta_data', 'created_by']);
-        $copy->forceFill([
-            'slug' => 'item-'.Str::lower(Str::random(12)),
-            'sku' => $sku,
-            'main_product_id' => $mainId,
-            'stock_quantity' => 0,
-            'stock_weight' => 0,
-            'meta_data' => null,
-            'created_by' => auth()->id(),
-        ]);
-        // replicate ينقل العلاقات المحمّلة، فبدون هذا تُكتب الترجمات على صفوف الاصل.
-        $copy->unsetRelations();
-        $copy->save();
-
-        foreach ($source->translations as $translation) {
-            $copy->translateOrNew($translation->locale)->fill([
-                'name' => $translation->name.$nameSuffix,
-                'description' => $translation->description,
-                'short_description' => $translation->short_description,
-            ]);
-        }
-
-        $copy->save();
-        $copy->categories()->sync($categoryIds);
-
-        foreach ($source->productBarcodes as $barcode) {
-            ProductBarcode::query()->create([
-                'product_id' => $copy->id,
-                // وحدات الصنف لا تُنسخ، فالباركود على الوحدة الاساسية.
-                'product_unit_id' => null,
-                'barcode' => $barcode->barcode,
-                'pack_quantity' => $barcode->pack_quantity,
-                'is_prefix' => $barcode->is_prefix,
-                'sort_order' => $barcode->sort_order,
-                'created_by' => auth()->id(),
-            ]);
-        }
-
-        return $copy;
+            ->get()
+            ->each(function (Product $product) use ($code, &$changed): void {
+                $product->sku = $this->nextCode($code);
+                $product->save();
+                $changed[] = (int) $product->id;
+            });
     }
 
     private function assertTargetAcceptsChildren(Category $target): void
     {
-        if ($this->twinOf($target)) {
-            throw new DomainException(__('The destination must be a category, not a main item.'));
-        }
-
         if (blank($target->code)) {
             throw new DomainException(__('The destination category has no number.'));
         }

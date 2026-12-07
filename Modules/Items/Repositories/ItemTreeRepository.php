@@ -3,7 +3,7 @@
 namespace Modules\Items\Repositories;
 
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Collection;
+use Modules\Accounting\Services\StockLevelService;
 use Modules\Core\Repositories\BaseEloquentRepository;
 use Modules\Core\Support\Search\TextNormalizer;
 use Modules\Items\Entities\Category;
@@ -17,11 +17,9 @@ use Modules\Items\Support\Search\SearchHighlighter;
 use Modules\Items\Support\Search\SearchQuery;
 
 /**
- * قراءات شجرة الاصناف كما في النظام القديم: الشجرة تُحمَّل عند الطلب (لا تُجلب فروع فئة ولا
- * اصنافها الا عند فتحها)، وجدول العقدة المختارة (العقدة نفسها صف داكن ثم ابناؤها)، والبحث.
- *
- * الفئة التي لها "توأم" (صنف فيها رقمه رقمها) تُعرض معه عقدةً واحدة: مقاطع التوأم ابناء الفئة
- * مباشرة، والتوأم نفسه لا يتكرر تحتها.
+ * قراءات شجرة الاصناف كما في النظام القديم: الشجرة تُحمَّل عند الطلب (لا تُجلب فروع تصنيف ولا
+ * اصنافه ولا ألوان صنف الا عند فتحها)، وجدول العقدة المختارة (العقدة نفسها صف داكن ثم ابناؤها)،
+ * والبحث، ونافذة الكمية. الشجرة: التصنيف ← الصنف (المقطع) ← أصناف ألوانه (parent_id).
  */
 class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepositoryInterface
 {
@@ -42,19 +40,16 @@ class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepos
 
     public function children(int $categoryId, int $limit): array
     {
-        $category = Category::query()->select(['id', 'code'])->find($categoryId);
-
-        if (! $category) {
+        if (! Category::query()->whereKey($categoryId)->exists()) {
             return ['categories' => [], 'products' => [], 'has_more' => false];
         }
 
-        $twinId = $this->tree->twinIds([$category])[$category->id] ?? null;
-        $products = $this->categoryProductsQuery($category->id, $twinId)->limit($limit + 1)->get();
-        $this->flagMainProducts($products);
+        $products = $this->categoryProductsQuery($categoryId)->limit($limit + 1)->get();
+        $coloured = $this->tree->colouredIds($products->modelKeys());
 
         return [
             'categories' => $this->categoryQuery()
-                ->where('parent_id', $category->id)
+                ->where('parent_id', $categoryId)
                 ->get()
                 ->map(fn (Category $child): array => $this->categoryNode($child))
                 ->values()
@@ -64,7 +59,7 @@ class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepos
                     'id' => (int) $product->id,
                     'sku' => $product->sku,
                     'name' => $product->name,
-                    'has_sub_products' => $product->sub_products_count > 0,
+                    'has_colours' => isset($coloured[(int) $product->id]),
                 ])
                 ->values()
                 ->all(),
@@ -72,10 +67,10 @@ class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepos
         ];
     }
 
-    public function pieces(int $mainId): array
+    public function colours(int $productId): array
     {
-        return $this->subProductsQuery($mainId)->get()
-            ->map(fn (Product $sub): array => ['id' => (int) $sub->id, 'sku' => $sub->sku, 'name' => $sub->name])
+        return $this->coloursQuery($productId)->get()
+            ->map(fn (Product $colour): array => ['id' => (int) $colour->id, 'sku' => $colour->sku, 'name' => $colour->name])
             ->values()
             ->all();
     }
@@ -83,21 +78,20 @@ class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepos
     public function nodeRows(?int $categoryId, ?int $productId, int $limit): array
     {
         if ($productId) {
-            $main = Product::query()->with('translations')->find($productId);
+            $item = Product::query()->with('translations')->whereNull('parent_id')->find($productId);
 
-            if (! $main) {
+            if (! $item) {
                 return ['rows' => [], 'has_more' => false];
             }
 
-            $this->flagMainProducts([$main]);
-            [$subs, $more] = $this->limited($this->subProductsQuery($main->id), $limit);
+            $colours = $this->coloursQuery($item->id)->limit($limit + 1)->get();
 
             return [
                 'rows' => [
-                    $this->productRow($main, header: true),
-                    ...$subs->map(fn (Product $sub): array => $this->productRow($sub))->all(),
+                    $this->productRow($item, header: true, hasColours: $colours->isNotEmpty()),
+                    ...$colours->take($limit)->map(fn (Product $colour): array => $this->productRow($colour))->all(),
                 ],
-                'has_more' => $more,
+                'has_more' => $colours->count() > $limit,
             ];
         }
 
@@ -107,20 +101,17 @@ class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepos
             return ['rows' => [], 'has_more' => false];
         }
 
-        $twinId = $this->tree->twinIds([$category])[$category->id] ?? null;
-        $twin = $twinId ? Product::query()->with('translations')->find($twinId) : null;
-        $this->flagMainProducts([$twin]);
-
         $children = $this->categoryQuery()->where('parent_id', $category->id)->get();
-        [$products, $more] = $this->limited($this->categoryProductsQuery($category->id, $twinId), $limit);
+        $products = $this->categoryProductsQuery($category->id)->limit($limit + 1)->get();
+        $coloured = $this->tree->colouredIds($products->modelKeys());
 
         return [
             'rows' => [
-                $twin ? $this->productRow($twin, header: true) : $this->categoryRow($category, header: true),
+                $this->categoryRow($category, header: true),
                 ...$children->map(fn (Category $child): array => $this->categoryRow($child))->all(),
-                ...$products->map(fn (Product $product): array => $this->productRow($product))->all(),
+                ...$products->take($limit)->map(fn (Product $product): array => $this->productRow($product, hasColours: isset($coloured[(int) $product->id])))->all(),
             ],
-            'has_more' => $more,
+            'has_more' => $products->count() > $limit,
         ];
     }
 
@@ -138,17 +129,14 @@ class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepos
             $categories = $categories->filter(fn (Category $category): bool => in_array((int) $category->id, $filters->categoryIds, true));
         }
 
-        // التوأم يظهر بفئته، فلا يتكرر صفاً للصنف.
-        $twinIds = array_values($this->tree->twinIds($categories));
         $rows = [];
 
         foreach ($categories as $category) {
-            $rows['c'.$category->id] = $this->categoryRow($category, query: $query);
+            $rows[] = $this->categoryRow($category, query: $query);
         }
 
-        $ids = array_values(array_diff($result->ids, $twinIds));
-
-        if ($ids !== []) {
+        // أصناف الألوان ليست في الفهرس: يظهر صنفها، ومنه تُفتح ألوانه.
+        if ($result->ids !== []) {
             $products = Product::query()
                 ->with([
                     'translations:id,product_id,locale,name',
@@ -158,42 +146,23 @@ class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepos
                     'productBarcodes:id,product_id,barcode,sort_order',
                     'synonymProduct' => fn ($query) => $query->select(['id', 'sku'])->with('translations:id,product_id,locale,name'),
                 ])
-                ->whereIn('id', $ids)
+                ->whereIn('id', $result->ids)
                 ->get()
                 ->keyBy('id');
+            $coloured = $this->tree->colouredIds($result->ids);
 
-            $mains = Product::query()
-                ->with('translations:id,product_id,locale,name')
-                ->whereIn('id', $products->pluck('main_product_id')->filter()->unique()->values()->all())
-                ->get()
-                ->keyBy('id');
-
-            $this->flagMainProducts([...$products->all(), ...$mains->all()]);
-
-            foreach ($ids as $id) {
-                $product = $products->get($id);
-
-                if (! $product) {
-                    continue;
+            foreach ($result->ids as $id) {
+                if ($product = $products->get($id)) {
+                    $rows[] = $this->productRow($product, query: $query, hasColours: isset($coloured[(int) $id]));
                 }
-
-                $main = $mains->get($product->main_product_id);
-
-                if ($main && ! isset($rows['p'.$main->id])) {
-                    $rows['p'.$main->id] = $this->productRow($main, header: true, query: $query, context: ! in_array((int) $main->id, $ids, true));
-                }
-
-                $rows['p'.$product->id] ??= $this->productRow($product, indented: (bool) $main, query: $query);
             }
         }
-
-        $rows = array_values($rows);
 
         return [
             'rows' => $rows,
             'has_more' => $result->hasMore,
             'summary' => [
-                'count' => count(array_filter($rows, fn (array $row): bool => ! $row['is_context'])),
+                'count' => count($rows),
                 'has_more' => $result->hasMore,
                 'approximate' => $result->approximate,
                 'corrected_from' => $result->correctedFrom,
@@ -204,42 +173,49 @@ class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepos
 
     public function quantityRows(int $productId): array
     {
-        $product = Product::query()->with(['translations', 'unit.translations'])->find($productId);
+        $item = Product::query()->with(['translations', 'unit.translations'])->find($productId);
 
-        if (! $product) {
+        if (! $item) {
             return [];
         }
 
-        $subItems = Product::query()->with(['translations', 'unit.translations'])->where('main_product_id', $product->id)->catalogOrder()->get();
-        $items = collect([$product])->merge($subItems);
+        $colours = Product::query()->with(['translations', 'unit.translations'])->where('parent_id', $item->id)->catalogOrder()->get();
 
-        // الصنف الرئيسي: عدد القطع مجموع مقاطعه، والوزن كغمه هو؛ لا يُجمع مع الوزن المحسوب للمقاطع.
-        return $items->map(fn (Product $item): array => [
-            'id' => (int) $item->id,
-            'sku' => $item->sku,
-            'name' => $item->name,
-            'quantity' => $item->is($product) && $subItems->isNotEmpty() ? (float) $subItems->sum('stock_quantity') : (float) $item->stock_quantity,
-            'weight' => (float) $item->stock_weight,
-            'is_total' => $item->is($product) && $subItems->isNotEmpty(),
-            'unit' => $item->unit?->name,
-            'min_limit_1' => filled($item->min_limit_1) ? (float) $item->min_limit_1 : null,
-            'min_limit_2' => filled($item->min_limit_2) ? (float) $item->min_limit_2 : null,
-            'max_limit' => filled($item->max_limit) ? (float) $item->max_limit : null,
+        // الأرصدة من StockLevelService وحده: الصنف مجموع ألوانه (productLevels)، وكل لون بقطعه ووزنها،
+        // وكيلو لون تصنيفه (التصنيف × اللون) من رصيد المجموعة نفسها كما في اتقان.
+        $stock = app(StockLevelService::class);
+        $itemLevels = $stock->productLevels((int) $item->id)['levels'];
+        $levels = $stock->levels($colours->modelKeys());
+        $groups = $stock->groupLevels($colours->pluck('category_finish_id')->filter()->all());
+
+        $row = fn (Product $product, array $level, bool $isColour): array => [
+            'id' => (int) $product->id,
+            'sku' => $product->sku,
+            'name' => $product->name,
+            'quantity' => (float) $level['on_hand'],
+            'weight' => (float) $level['weight'],
+            'group_weight' => $isColour && $product->category_finish_id ? (float) ($groups[(int) $product->category_finish_id]['weight'] ?? 0.0) : null,
+            'is_total' => ! $isColour && $colours->isNotEmpty(),
+            'unit' => $product->unit?->name,
+            'min_limit_1' => filled($product->min_limit_1) ? (float) $product->min_limit_1 : null,
+            'min_limit_2' => filled($product->min_limit_2) ? (float) $product->min_limit_2 : null,
+            'max_limit' => filled($product->max_limit) ? (float) $product->max_limit : null,
             // دون الحد الادنى الاول يُنبَّه عليه كما في تقارير النقص.
-            'is_low' => (float) $item->min_limit_1 > 0 && (float) $item->stock_quantity <= (float) $item->min_limit_1,
-            'is_sub' => $item->id !== $product->id,
-        ])->values()->all();
+            'is_low' => (float) $product->min_limit_1 > 0 && (float) $level['on_hand'] <= (float) $product->min_limit_1,
+            'is_colour' => $isColour,
+        ];
+
+        return [
+            $row($item, $itemLevels, false),
+            ...$colours->map(fn (Product $colour): array => $row($colour, $levels[(int) $colour->id], true))->all(),
+        ];
     }
 
     public function moveTargets(string $search): array
     {
-        $options = CategorySearch::options($search, 25);
-        $categories = Category::query()->select(['id', 'code'])->whereIn('id', array_keys($options))->get();
-        $twins = $this->tree->twinIds($categories);
-
         $targets = [];
 
-        foreach (array_diff_key($options, $twins) as $id => $label) {
+        foreach (CategorySearch::options($search, 25) as $id => $label) {
             $targets[] = ['value' => (int) $id, 'label' => (string) $label];
         }
 
@@ -281,67 +257,32 @@ class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepos
     }
 
     /**
-     * ابناء الفئة من الاصناف: اصنافها التي ليست فرعية لغيرها، ومقاطع توأمها. التوأم نفسه لا
-     * يُعرض لانه الفئة ذاتها.
+     * اصناف التصنيف في الشجرة: الأصناف نفسها، لا أصناف ألوانها (تُفتح تحت صنفها).
      */
-    private function categoryProductsQuery(int $categoryId, ?int $twinId = null): Builder
+    private function categoryProductsQuery(int $categoryId): Builder
     {
         return Product::query()
-            ->select(['id', 'sku', 'barcode', 'main_product_id', 'pricing_type', 'is_active'])
+            ->select(['id', 'sku', 'barcode', 'parent_id', 'pricing_type', 'is_active'])
             ->with('translations:id,product_id,locale,name')
             ->whereNull('parent_id')
-            ->where(function (Builder $query) use ($categoryId, $twinId): void {
-                $query->where(fn (Builder $query) => $query
-                    ->whereNull('main_product_id')
-                    ->whereHas('categories', fn ($query) => $query->where((new Category)->getTable().'.id', $categoryId)));
-
-                if ($twinId) {
-                    $query->orWhere('main_product_id', $twinId);
-                }
-            })
-            ->when($twinId, fn (Builder $query) => $query->whereKeyNot($twinId))
+            ->whereHas('categories', fn ($query) => $query->where((new Category)->getTable().'.id', $categoryId))
             ->catalogOrder();
     }
 
-    private function subProductsQuery(int $mainProductId): Builder
+    private function coloursQuery(int $productId): Builder
     {
         return Product::query()
-            ->select(['id', 'sku', 'barcode', 'main_product_id', 'pricing_type', 'is_active'])
+            ->select(['id', 'sku', 'barcode', 'parent_id', 'pricing_type', 'is_active'])
             ->with('translations:id,product_id,locale,name')
-            ->where('main_product_id', $mainProductId)
+            ->where('parent_id', $productId)
             ->catalogOrder();
     }
 
     /**
-     * @return array{0: Collection<int, Product>, 1: bool}
-     */
-    private function limited(Builder $query, int $limit): array
-    {
-        $products = $query->limit($limit + 1)->get();
-        $this->flagMainProducts($products);
-
-        return [$products->take($limit), $products->count() > $limit];
-    }
-
-    /**
-     * يعلّم الاصناف الرئيسية بينها (sub_products_count) باستعلام واحد بقائمة المعرّفات. لا
-     * withCount('subProducts'): يعدّ لكل صف باستعلام فرعي يمر على جدول الاصناف كله.
-     *
-     * @param  iterable<Product|null>  $products
-     */
-    private function flagMainProducts(iterable $products): void
-    {
-        $products = collect($products)->filter();
-        $mainIds = ProductSearch::idsWithSubProducts($products->map(fn (Product $product): int => (int) $product->id)->values()->all());
-
-        $products->each(fn (Product $product) => $product->setAttribute('sub_products_count', in_array((int) $product->id, $mainIds, true) ? 1 : 0));
-    }
-
-    /**
-     * @param  bool  $context  صف للسياق فقط (الصنف الرئيسي لصنف فرعي طابق)، لا يُعدّ نتيجة
+     * @param  bool  $hasColours  للصنف أصناف ألوان تحته (ItemTreeService::colouredIds)
      * @return array<string, mixed>
      */
-    private function productRow(Product $product, bool $header = false, bool $indented = false, ?SearchQuery $query = null, bool $context = false): array
+    private function productRow(Product $product, bool $header = false, ?SearchQuery $query = null, bool $hasColours = false): array
     {
         return [
             'key' => 'p'.$product->id,
@@ -350,14 +291,13 @@ class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepos
             'sku' => $product->sku,
             'barcode' => $product->barcode,
             'name' => $product->name,
-            'main_product_id' => $product->main_product_id ? (int) $product->main_product_id : null,
+            'parent_id' => $product->parent_id ? (int) $product->parent_id : null,
             'is_header' => $header,
-            'is_main' => (int) ($product->sub_products_count ?? 0) > 0,
-            'is_sub' => $indented,
-            'is_context' => $context,
+            'has_colours' => $hasColours,
+            'is_colour' => filled($product->parent_id),
             'is_inactive' => $query !== null && (int) $product->is_active === 0,
             'html' => $query ? $this->highlightedCells($product->sku, $product->barcode, $product->name, $query) : null,
-            'matched_in' => $query && ! $context ? $this->matchedIn($product, $query) : null,
+            'matched_in' => $query ? $this->matchedIn($product, $query) : null,
         ];
     }
 
@@ -375,11 +315,10 @@ class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepos
             'sku' => $category->code,
             'barcode' => null,
             'name' => $name,
-            'main_product_id' => null,
+            'parent_id' => null,
             'is_header' => $header,
-            'is_main' => false,
-            'is_sub' => false,
-            'is_context' => false,
+            'has_colours' => false,
+            'is_colour' => false,
             'is_inactive' => false,
             'html' => $query ? $this->highlightedCells($category->code, null, $name, $query) : null,
             'matched_in' => null,

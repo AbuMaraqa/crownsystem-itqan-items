@@ -84,7 +84,7 @@ class ProductRequest extends FormRequest
             'name' => ['required', 'string', 'max:255', $this->closure(function ($value) use ($id): ?string {
                 $saved = $id ? Product::query()->find($id) : null;
 
-                return ItemCard::duplicateNameError($value, $saved, $saved?->main_product_id !== null);
+                return ItemCard::duplicateNameError($value, $saved);
             })],
             // الفهرس الفريد يشمل المحذوف.
             'slug' => ['nullable', 'string', 'max:255', Rule::unique($table, 'slug')->ignore($id)],

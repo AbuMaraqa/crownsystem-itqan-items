@@ -107,11 +107,6 @@ final class ItemsSearchIndex
         if ($pending['products'] !== []) {
             // اسم الصنف جزء من مستند كل صنف جعله مرادفاً له.
             $productIds = [...$productIds, ...$this->pluckIds($prefix.'products', 'id', 'synonym_product_id', $pending['products'])];
-
-            // تصنيفات الصنف الرئيسي يُصفّى بها اصنافه الفرعية في محرك البحث.
-            if (SearchIndex::configured()) {
-                $productIds = [...$productIds, ...$this->pluckIds($prefix.'products', 'id', 'main_product_id', $pending['products'])];
-            }
         }
 
         $this->refreshProducts(array_values(array_unique($productIds)));
@@ -328,7 +323,7 @@ final class ItemsSearchIndex
 
         $products = DB::table($prefix.'products')
             ->whereIn('id', $ids)
-            ->get(['id', 'sku', 'barcode', 'shelf', 'parent_id', 'deleted_at', 'synonym_product_id', 'brand_id', 'main_product_id', 'is_active', 'pricing_type', 'item_type']);
+            ->get(['id', 'sku', 'barcode', 'shelf', 'parent_id', 'deleted_at', 'synonym_product_id', 'brand_id', 'is_active', 'pricing_type', 'item_type']);
 
         $synonymIds = $products->pluck('synonym_product_id')->filter()->unique()->values()->all();
 
@@ -368,10 +363,9 @@ final class ItemsSearchIndex
             ? DB::table($prefix.'product_barcodes')->whereIn('product_id', $ids)->orderBy('sort_order')->get(['product_id', 'barcode'])->groupBy('product_id')
             : collect();
 
-        // تصنيفات الصنف وتصنيفات صنفه الرئيسي، للتصفية في محرك البحث (كما في SearchFilters).
-        $mainIds = $products->pluck('main_product_id')->filter()->unique()->values()->all();
+        // تصنيفات الصنف، للتصفية في محرك البحث (كما في SearchFilters).
         $categoryIds = DB::table($prefix.'products_categories')
-            ->whereIn('product_id', [...$ids, ...$mainIds])
+            ->whereIn('product_id', $ids)
             ->get(['product_id', 'category_id'])
             ->groupBy('product_id')
             ->map(fn (Collection $rows): array => $rows->pluck('category_id')->map(fn (mixed $id): int => (int) $id)->all());
@@ -421,10 +415,7 @@ final class ItemsSearchIndex
                     'is_active' => (bool) $product->is_active,
                     'pricing_type' => $product->pricing_type,
                     'item_type' => $product->item_type,
-                    'category_ids' => array_values(array_unique([
-                        ...$categoryIds->get($product->id, []),
-                        ...($product->main_product_id ? $categoryIds->get($product->main_product_id, []) : []),
-                    ])),
+                    'category_ids' => array_values(array_unique($categoryIds->get($product->id, []))),
                 ],
             ];
         }

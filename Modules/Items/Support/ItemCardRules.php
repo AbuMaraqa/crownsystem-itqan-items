@@ -15,15 +15,14 @@ use Modules\Items\Enums\ServiceKind;
  *
  * - طبيعة الصنف (سلعة او خدمة) وما يتبعها من حقول.
  * - حقول نوع الصنف ومقطع الالمنيوم.
- * - الصنف الرئيسي واصنافه الفرعية (شجرة بمستوى واحد، والكل صنف وزن).
+ * - الصنف الذي له أصناف ألوان يبقى صنف وزن.
  */
 final class ItemCardRules
 {
     public const ITEM_MODEL_FIELDS = ['item_type_profile_id', 'bundle_count', 'profile_thickness', 'is_open_profile', 'area'];
 
     /**
-     * حقول طبيعة الصنف عند الحفظ. الخدمة لا تتبع صنفاً رئيسياً ولا تدار في المخزون،
-     * والسلعة لا تحمل اعدادات الخدمة.
+     * حقول طبيعة الصنف عند الحفظ. الخدمة لا تدار في المخزون، والسلعة لا تحمل اعدادات الخدمة.
      *
      * @param  array<string, mixed>  $state
      * @return array<string, mixed>
@@ -41,13 +40,6 @@ final class ItemCardRules
             // متابعة المخزون تتبع طبيعة الصنف: السلعة تُتابَع دائماً والخدمة لا.
             'manage_stock' => $isService ? 0 : 1,
         ];
-
-        // بطاقة الصنف لم تعد ترسل الصنف الرئيسي فيبقى المحفوظ كما هو؛ شجرة الاصناف ما زالت ترسله.
-        if ($isService) {
-            $attributes['main_product_id'] = null;
-        } elseif (array_key_exists('main_product_id', $state)) {
-            $attributes['main_product_id'] = $state['main_product_id'];
-        }
 
         return $attributes;
     }
@@ -89,53 +81,13 @@ final class ItemCardRules
     }
 
     /**
-     * خطأ اختيار الصنف الرئيسي، او null. كل ما يدخل تحت صنف رئيسي صنف وزن، والصنف الرئيسي
-     * صنف وزن ليس فرعياً لغيره، والصنف الذي تحته فروع لا يدخل تحت صنف آخر.
-     */
-    public static function mainProductError(mixed $value, ?string $pricingType, ?int $productId): ?string
-    {
-        if (blank($value)) {
-            return null;
-        }
-
-        if ($pricingType !== 'weight') {
-            return __('A sub-item must be priced by weight.');
-        }
-
-        if ($productId !== null && (int) $value === $productId) {
-            return __('An item cannot be its own main item.');
-        }
-
-        $main = Product::query()->select(['id', 'main_product_id', 'pricing_type'])->find($value);
-
-        if (! $main) {
-            return __('The selected main item was not found.');
-        }
-
-        if ($main->pricing_type !== 'weight') {
-            // سعر الكيلوغرام يؤخذ من الصنف الرئيسي.
-            return __('The main item must be priced by weight.');
-        }
-
-        if ($main->main_product_id) {
-            return __('The selected item is itself a sub-item and cannot be a main item.');
-        }
-
-        if ($productId !== null && Product::query()->where('main_product_id', $productId)->exists()) {
-            return __('This item has sub-items, so it cannot be placed under another main item.');
-        }
-
-        return null;
-    }
-
-    /**
-     * الصنف الرئيسي الذي تحته اصناف فرعية يبقى صنف وزن؛ تحويله الى "بالكمية" يترك فروعه
-     * تحت صنف غير موزون فيتعذر حفظها بعد ذلك.
+     * الصنف الذي له أصناف ألوان (كل لون في لون تصنيفه بسعر كيلو) يبقى صنف وزن؛ تحويله الى
+     * "بالكمية" يترك ألوانه بلا سعر كيلو صحيح.
      */
     public static function weightPricingError(mixed $value, ?int $productId): ?string
     {
-        if ($value !== 'weight' && $productId !== null && Product::query()->where('main_product_id', $productId)->exists()) {
-            return __('This item has sub-items, so it must stay priced by weight.');
+        if ($value !== 'weight' && $productId !== null && Product::query()->where('parent_id', $productId)->whereNotNull('category_finish_id')->exists()) {
+            return __('This item has colour items, so it must stay priced by weight.');
         }
 
         return null;

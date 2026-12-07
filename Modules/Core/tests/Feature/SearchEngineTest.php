@@ -178,7 +178,7 @@ class SearchEngineTest extends TestCase
         $category->save();
 
         $main = $this->product('المنيوم سبير أبيض', '00301001', 'SAP-W', $category);
-        $sub = $this->product('ثابت 3 مجاري', '00301002', null, null, ['main_product_id' => $main->id]);
+        $plain = $this->product('ثابت 3 مجاري', '00301002', null, null);
         $variation = $this->product('لون', '00301003', null, null, ['parent_id' => $main->id]);
 
         $document = $main->toSearchableArray();
@@ -189,9 +189,9 @@ class SearchEngineTest extends TestCase
         $this->assertSame([$category->id], $document['category_ids']);
         $this->assertTrue($document['is_active']);
 
-        // الصنف الفرعي يُصفّى بتصنيف صنفه الرئيسي، والمتفرع لا مستند له.
+        // الصنف يُصفّى بتصنيفاته هو وحده، والمتفرع (صنف اللون) لا مستند له.
         app()->forgetInstance(ItemsSearchIndex::class);
-        $this->assertSame([$category->id], $sub->toSearchableArray()['category_ids']);
+        $this->assertSame([], $plain->toSearchableArray()['category_ids']);
         $this->assertSame([], $variation->toSearchableArray());
     }
 

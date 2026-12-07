@@ -17,6 +17,7 @@ use Modules\Items\Entities\Attribute;
 use Modules\Items\Entities\AttributeValue;
 use Modules\Items\Entities\BranchPrice;
 use Modules\Items\Entities\Category;
+use Modules\Items\Entities\CategoryFinish;
 use Modules\Items\Entities\Finish;
 use Modules\Items\Entities\Product;
 use Modules\Items\Entities\ProductAccessory;
@@ -439,15 +440,17 @@ class ProductPagesTest extends TestCase
         $this->assertNotEmpty($product->sku);
     }
 
-    public function test_an_old_main_item_with_sub_items_stays_priced_by_weight(): void
+    public function test_an_item_with_colour_items_stays_priced_by_weight(): void
     {
         $this->signIn();
-        $main = $this->product('المنيوم سبير', ['pricing_type' => 'weight']);
-        $this->product('كباس', ['pricing_type' => 'weight', 'main_product_id' => $main->id]);
-        $main->categories()->attach($this->category()->id);
+        $category = $this->category();
+        $profile = $this->product('ثابت مجرين W45', ['pricing_type' => 'weight']);
+        $profile->categories()->attach($category->id);
+        $group = CategoryFinish::create(['category_id' => $category->id, 'finish_id' => $this->finish('أبيض')->id, 'is_active' => true]);
+        $this->product('ثابت مجرين W45 - أبيض', ['pricing_type' => 'weight', 'parent_id' => $profile->id, 'category_finish_id' => $group->id, 'finish_id' => $group->finish_id]);
 
-        // ربط الصنف الرئيسي القديم يبقى حتى تُزيله المرحلة 4، فلا يُحوَّل اصله الى «بالكمية».
-        $this->update($main, $this->editState($main, ['pricing_type' => 'simple', 'base_price' => '1']))->assertSessionHasErrors('pricing_type');
+        // ألوانه بسعر كيلو لون تصنيفها، فلا يُحوَّل الصنف الى «بالكمية».
+        $this->update($profile, $this->editState($profile, ['pricing_type' => 'simple', 'base_price' => '1']))->assertSessionHasErrors('pricing_type');
     }
 
     public function test_accessories_are_saved_in_order_and_never_the_item_itself(): void

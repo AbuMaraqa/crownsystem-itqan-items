@@ -72,12 +72,9 @@ function newCategoryUnderSelection(): void {
     openCategoryCard({ parentId: tree.selectedCategoryId.value, parent: header ? { code: header.code, name: header.name } : null });
 }
 
-/** Double click on a category of the tree: its twin's card, or the category card. */
-async function openCategoryNode(categoryId: number): Promise<void> {
-    const node = await getJson<NodeMenuData>(route('products.tree.actions', { kind: 'category', id: categoryId }));
-
-    if (node.type === 'main' && node.product_id) openItemCard(node.product_id);
-    else if (can('Category Update')) openCategoryCard({ id: categoryId });
+/** Double click on a category of the tree: the category card. */
+function openCategoryNode(categoryId: number): void {
+    if (can('Category Update')) openCategoryCard({ id: categoryId });
 }
 
 /* ---------- the right-click menu ---------- */
@@ -118,7 +115,9 @@ async function runAction(action: NodeAction): Promise<void> {
 
     switch (action.key) {
         case 'edit':
-            if (node.product_id) openItemCard(node.product_id);
+            // A colour item is edited on its item's card, on the colours tab.
+            if (node.parent_id) openItemCard(node.parent_id, 'variations');
+            else if (node.product_id) openItemCard(node.product_id);
             else if (node.category_id) openCategoryCard({ id: node.category_id });
             break;
         case 'add_category':
@@ -127,9 +126,7 @@ async function runAction(action: NodeAction): Promise<void> {
         case 'add_item':
             openCard({ categoryId: node.category_id, underCategory: true });
             break;
-        case 'copy':
-            router.post(route('products.tree.items.copy', node.product_id!), {}, visitOptions);
-            break;
+
         case 'delete':
             router.delete(node.type === 'category' ? route('products.tree.categories.destroy', node.category_id!) : route('products.tree.items.destroy', node.product_id!), {
                 ...visitOptions,
@@ -176,13 +173,9 @@ watch(
         }
 
         // The table shows the saved item in its node; the card stays open on it.
-        const header = tree.rows.value[0];
-        const twinOfSelected = header?.is_header && header.kind === 'product' && !tree.selectedProductId.value ? header.id : null;
-
         tree.search.value = '';
         tree.highlightedId.value = saved.id;
         tree.highlightedCategoryId.value = null;
-        if (saved.main_product_id && saved.main_product_id !== twinOfSelected) tree.selectedProductId.value = saved.main_product_id;
 
         await tree.refresh();
         openCard({ productId: saved.id, tab: cardTab.value });
@@ -221,6 +214,12 @@ function openCursor(): void {
 
     if (!row) return;
     if (row.kind === 'category') void tree.enterCategory(row.id);
+    else openRowCard(row);
+}
+
+/** A row's item card; a colour item's is its item's, on the colours tab. */
+function openRowCard(row: TreeRow): void {
+    if (row.parent_id) openItemCard(row.parent_id, 'variations');
     else openItemCard(row.id);
 }
 
@@ -235,7 +234,7 @@ function clearSearchKey(): void {
 }
 
 function rowDoubleClick(row: TreeRow): void {
-    if (row.kind === 'product') openItemCard(row.id);
+    if (row.kind === 'product') openRowCard(row);
     else if (row.is_header) {
         if (can('Category Update')) openCategoryCard({ id: row.id });
     } else void tree.enterCategory(row.id);
@@ -415,7 +414,7 @@ const statusChips = computed(() => [
                                         : row.is_header
                                           ? 'bg-gray-900 font-semibold text-white dark:bg-black'
                                           : 'text-ink even:bg-brand-50/60 hover:bg-brand-100/60 dark:even:bg-brand-500/5 dark:hover:bg-brand-500/15',
-                                    { 'font-semibold': row.is_main || row.kind === 'category', 'outline-2 -outline-offset-2 outline-warning-400': cursor === index },
+                                    { 'font-semibold': row.has_colours || row.kind === 'category', 'outline-2 -outline-offset-2 outline-warning-400': cursor === index },
                                 ]"
                                 :title="row.kind === 'product' ? t('Double-click to open the item card') : row.is_header ? t('Double-click to open the category card') : t('Double-click to open the category')"
                                 @click="tree.selectRow(row)"
@@ -430,10 +429,10 @@ const statusChips = computed(() => [
                                     <bdi v-if="row.html && row.barcode" dir="ltr" v-html="row.html.barcode" />
                                     <bdi v-else dir="ltr">{{ row.barcode || '—' }}</bdi>
                                 </td>
-                                <td class="px-3 py-1.5" :class="{ 'ps-7': row.is_sub }">
+                                <td class="px-3 py-1.5" :class="{ 'ps-7': row.is_colour }">
                                     <span class="inline-flex flex-wrap items-center gap-1.5">
                                         <Layers v-if="row.kind === 'category' && !row.is_header" class="size-4 shrink-0 opacity-70" />
-                                        <Package v-else-if="row.is_main" class="size-4 shrink-0 opacity-70" />
+                                        <Package v-else-if="row.has_colours" class="size-4 shrink-0 opacity-70" />
                                         <span v-if="row.html" v-html="row.html.name" />
                                         <span v-else>{{ row.name }}</span>
                                         <span v-if="row.is_inactive" class="rounded-full bg-error-100 px-2 py-0.5 text-[11px] font-medium text-error-700 dark:bg-error-500/20 dark:text-error-300">{{ t('Inactive') }}</span>
@@ -454,7 +453,7 @@ const statusChips = computed(() => [
                                         <span class="block font-medium text-ink">{{ t('No items match your search.') }}</span>
                                         <span class="mt-1 block text-xs">{{ t('Check the spelling, use fewer words, or clear the filters.') }}</span>
                                     </template>
-                                    <template v-else>{{ t('Pick a category or a main item from the tree, or search.') }}</template>
+                                    <template v-else>{{ t('Pick a category or an item from the tree, or search.') }}</template>
                                 </td>
                             </tr>
                         </tbody>

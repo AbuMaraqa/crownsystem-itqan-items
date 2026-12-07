@@ -59,7 +59,7 @@ class ProductSearchTest extends TestCase
 
         $this->aluminum = $this->category('ألمنيوم سبير', '00301');
         $this->white = $this->product('المنيوم سبير أبيض', '00301001', 'SAP-W', 'weight');
-        $this->profile = $this->product('ثابت 3 مجاري K4593', '00301002', '809712', 'weight', ['main_product_id' => $this->white->id]);
+        $this->profile = $this->product('ثابت 3 مجاري K4593', '00301002', '809712', 'weight');
         $this->door = $this->product('الباب السحاب دَرفتين', 'D-2000', 'D2000', 'simple', category: $this->category('أبواب', '00500'));
 
         $this->flushIndex();
@@ -192,9 +192,10 @@ class ProductSearchTest extends TestCase
         $this->door->update(['is_active' => 0]);
         $this->assertSame([], $this->search('الباب', new SearchFilters(active: true)));
 
-        // الصنف الفرعي يتبع تصنيف صنفه الرئيسي.
-        $this->profile->categories()->detach();
+        // التصفية بالتصنيف: أصناف التصنيف وحده.
         $this->assertSame([$this->profile->id], $this->search('مجاري', new SearchFilters(categoryIds: [$this->aluminum->id])));
+        $this->profile->categories()->detach();
+        $this->assertSame([], $this->search('مجاري', new SearchFilters(categoryIds: [$this->aluminum->id])));
     }
 
     public function test_the_index_follows_renames_of_the_item_and_its_category(): void
@@ -221,10 +222,10 @@ class ProductSearchTest extends TestCase
         $this->assertSame([], $this->search('جرار'));
     }
 
-    public function test_dropdown_options_and_sub_item_options_use_the_new_search(): void
+    public function test_dropdown_options_use_the_new_search(): void
     {
         $this->assertSame([$this->white->id], array_keys(ProductSearch::options('ابيض', 10, 'weight')));
-        $this->assertSame([$this->profile->id], array_keys(ProductSearch::subProductOptions($this->white->id, 'مجارى')));
+        $this->assertSame([$this->profile->id], array_keys(ProductSearch::options('مجارى', 10, 'weight')));
         $this->assertSame([$this->aluminum->id], CategorySearch::search(SearchQuery::from('المنيوم'))->pluck('id')->all());
     }
 
@@ -252,11 +253,9 @@ class ProductSearchTest extends TestCase
 
         $this->assertSame(2, $result['summary']['count']);
 
-        // الصنف الفرعي تحت صنفه الرئيسي، والرئيسي صف سياق لا يُعدّ نتيجة.
+        // كل صنف صف نفسه؛ لا صف سياق لصنف رئيسي.
         $rows = $this->treeRows(['q' => 'مجاري'])['rows'];
-        $this->assertSame(['p'.$this->white->id, 'p'.$this->profile->id], array_column($rows, 'key'));
-        $this->assertTrue($rows[0]['is_context']);
-        $this->assertTrue($rows[1]['is_sub']);
+        $this->assertSame(['p'.$this->profile->id], array_column($rows, 'key'));
     }
 
     public function test_the_items_tree_filters_and_keyboard_open(): void
@@ -291,7 +290,7 @@ class ProductSearchTest extends TestCase
             ->viewData('page')['props']['table']['data'])->pluck('id')->all();
 
         $this->assertSame([$this->door->id], $ids('ابواب'));
-        // الصنف ينتمي الى تصنيفه فقط: المقطع القديم يظهر بنفسه، لا صنفه الرئيسي.
+        // الصنف ينتمي الى تصنيفه فقط ويظهر بنفسه.
         $this->assertSame([$this->profile->id], $ids('مجاري'));
     }
 }

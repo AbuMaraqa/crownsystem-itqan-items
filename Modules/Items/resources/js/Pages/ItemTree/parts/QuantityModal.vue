@@ -8,8 +8,9 @@ import { route } from '@/lib/route';
 import { getJson, type QuantityRow } from './types';
 
 /**
- * The item's quantity and limits, and its pieces when it is a main item. The main item's piece count
- * is the sum of its pieces; its weight is its own kg. Under Min Limit 1 is shown in red.
+ * The item's quantity and limits (the total of its colours), then each colour item with its pieces,
+ * their kg and the kg of its category colour (category × colour), from the stock ledger. Under Min
+ * Limit 1 is shown in red.
  */
 const props = defineProps<{ productId: number | null }>();
 
@@ -47,6 +48,7 @@ const limit = (value: number | null): string => (value === null ? '—' : String
                         <th class="px-3 py-2 text-start font-medium">{{ t('Item Name') }}</th>
                         <th class="px-3 py-2 text-end font-medium">{{ t('Quantity') }}</th>
                         <th class="px-3 py-2 text-end font-medium">{{ t('Weight (kg)') }}</th>
+                        <th class="px-3 py-2 text-end font-medium">{{ t('Category colour kg') }}</th>
                         <th class="px-3 py-2 text-start font-medium">{{ t('Unit') }}</th>
                         <th class="px-3 py-2 text-end font-medium">{{ t('Min Limit 1') }}</th>
                         <th class="px-3 py-2 text-end font-medium">{{ t('Min Limit 2') }}</th>
@@ -58,17 +60,18 @@ const limit = (value: number | null): string => (value === null ? '—' : String
                         v-for="row in rows"
                         :key="row.id"
                         class="border-b border-line"
-                        :class="row.is_sub ? 'text-ink even:bg-brand-50/60 dark:even:bg-brand-500/5' : 'bg-gray-900 font-semibold text-white dark:bg-black'"
+                        :class="row.is_colour ? 'text-ink even:bg-brand-50/60 dark:even:bg-brand-500/5' : 'bg-gray-900 font-semibold text-white dark:bg-black'"
                     >
                         <td class="px-3 py-1.5 font-mono"><bdi dir="ltr">{{ row.sku }}</bdi></td>
                         <td class="px-3 py-1.5">
                             {{ row.name }}
-                            <span v-if="row.is_total" class="ms-1 text-xs font-normal text-gray-300">({{ t('Total of sub-items') }})</span>
+                            <span v-if="row.is_total" class="ms-1 text-xs font-normal text-gray-300">({{ t('Total of its colours') }})</span>
                         </td>
-                        <td class="px-3 py-1.5 text-end font-mono tabular-nums" :class="{ 'font-semibold text-error-600 dark:text-error-400': row.is_low && row.is_sub, 'text-error-300': row.is_low && !row.is_sub }">
+                        <td class="px-3 py-1.5 text-end font-mono tabular-nums" :class="{ 'font-semibold text-error-600 dark:text-error-400': row.is_low && row.is_colour, 'text-error-300': row.is_low && !row.is_colour }">
                             {{ number(row.quantity, 2) }}
                         </td>
                         <td class="px-3 py-1.5 text-end font-mono tabular-nums">{{ number(row.weight, 3) }}</td>
+                        <td class="px-3 py-1.5 text-end font-mono tabular-nums">{{ row.group_weight === null ? '—' : number(row.group_weight, 3) }}</td>
                         <td class="px-3 py-1.5">{{ row.unit || '—' }}</td>
                         <td class="px-3 py-1.5 text-end font-mono tabular-nums">{{ limit(row.min_limit_1) }}</td>
                         <td class="px-3 py-1.5 text-end font-mono tabular-nums">{{ limit(row.min_limit_2) }}</td>

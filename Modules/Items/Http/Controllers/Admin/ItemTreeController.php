@@ -18,7 +18,6 @@ use Modules\Items\Services\ItemTreeService;
 use Modules\Items\Services\ProductService;
 use Modules\Items\Support\CategorySearch;
 use Modules\Items\Support\ProductFormData;
-use Modules\Items\Support\ProductSearch;
 use Modules\Items\Support\Search\SearchFilters;
 
 /**
@@ -26,7 +25,7 @@ use Modules\Items\Support\Search\SearchFilters;
  * وجدول العقدة المختارة، والبحث، وبطاقة الصنف وبطاقة الفئة، وقائمة الزر الايمن.
  *
  * كل عملية في القائمة لها مسار بصلاحيتها (الواجهة تخفي ما لا يُسمح به فقط)، والنوع يُفحص
- * هنا ايضاً: النقل والنسخ لا يُقبلان لعقدة ليست من نوعهما.
+ * هنا ايضاً: النقل لا يُقبل لعقدة ليست من نوعه.
  */
 class ItemTreeController extends Controller
 {
@@ -58,9 +57,9 @@ class ItemTreeController extends Controller
         return response()->json($this->tree->children($category, $this->limit($request)));
     }
 
-    public function pieces(int $product): JsonResponse
+    public function colours(int $product): JsonResponse
     {
-        return response()->json($this->tree->pieces($product));
+        return response()->json($this->tree->colours($product));
     }
 
     public function path(int $category): JsonResponse
@@ -69,7 +68,7 @@ class ItemTreeController extends Controller
     }
 
     /**
-     * جدول العقدة (?category= او ?product= للصنف الرئيسي)، او نتائج البحث (?q= مع type و status
+     * جدول العقدة (?category= او ?product= للصنف وألوانه)، او نتائج البحث (?q= مع type و status
      * و inside للبحث داخل الفئة المختارة وفروعها).
      */
     public function rows(Request $request): JsonResponse
@@ -115,22 +114,13 @@ class ItemTreeController extends Controller
             'type' => $node['type'],
             'category_id' => $node['category']?->id,
             'product_id' => $node['product']?->id,
+            // صنف اللون يُعدَّل من بطاقة صنفه (تبويب الألوان).
+            'parent_id' => $node['product']?->parent_id ? (int) $node['product']->parent_id : null,
             // رقم العقدة واسمها، لعنوان النوافذ (النقل، الفئة الاب للفئة الجديدة).
             'code' => $node['category']?->code ?? $node['product']?->sku,
             'name' => $named ? (string) ($named->name ?: $named->slug) : null,
             'actions' => $this->treeService->nodeActions($node, $request->user()),
         ]);
-    }
-
-    /**
-     * اختيار صنف في البطاقة (?q=&type=weight&except=).
-     */
-    public function lookup(Request $request): JsonResponse
-    {
-        $options = ProductSearch::options((string) $request->query('q', ''), 25, $request->query('type') === 'weight' ? 'weight' : null);
-        unset($options[$request->integer('except')]);
-
-        return response()->json(collect($options)->map(fn (string $label, int $id): array => ['value' => $id, 'label' => $label])->values());
     }
 
     public function moveTargets(Request $request): JsonResponse
@@ -197,22 +187,6 @@ class ItemTreeController extends Controller
 
     /* ---------- اوامر القائمة ---------- */
 
-    /**
-     * نسخ الصنف الرئيسي بمقاطعه: صنف رئيسي برقم جديد ومقاطع بارقام جديدة وبالباركودات نفسها.
-     */
-    public function copy(Request $request, int $product): RedirectResponse
-    {
-        $node = $this->treeService->node('product', $product);
-
-        abort_unless($node && $this->treeService->allows('copy', $node, $request->user()), 403);
-
-        return $this->attempt(function () use ($node): string {
-            $copy = $this->treeService->copyMain($node['product']);
-
-            return __('Item copied with number :number', ['number' => $copy->sku]);
-        });
-    }
-
     public function moveItem(Request $request, int $product): RedirectResponse
     {
         $node = $this->treeService->node('product', $product);
@@ -268,17 +242,11 @@ class ItemTreeController extends Controller
     }
 
     /**
-     * حذف فئة فارغة. الفئة التي لها توأم صنف رئيسي تُحذف بحذف توأمها (صلاحية حذف الصنف).
+     * حذف تصنيف فارغ.
      */
-    public function destroyCategory(Request $request, int $category): RedirectResponse
+    public function destroyCategory(int $category): RedirectResponse
     {
         $model = Category::query()->findOrFail($category);
-
-        if ($twin = $this->treeService->twinOf($model)) {
-            abort_unless($request->user()?->can('Product Delete'), 403);
-
-            return $this->destroyItem((int) $twin->id);
-        }
 
         return $this->attempt(function () use ($model): string {
             $this->treeService->removeCategory($model);
@@ -303,7 +271,6 @@ class ItemTreeController extends Controller
             ->with('tree_saved', [
                 'kind' => 'product',
                 'id' => (int) $product->id,
-                'main_product_id' => $product->main_product_id ? (int) $product->main_product_id : null,
                 'key' => uniqid('', true),
             ]);
     }

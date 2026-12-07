@@ -5,12 +5,16 @@ namespace Modules\Items\tests\Feature;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
+use Modules\Accounting\Entities\Warehouse;
+use Modules\Accounting\Enums\StockMovementType;
+use Modules\Accounting\Services\StockLedgerService;
 use Modules\Core\Entities\User;
 use Modules\Items\Entities\Category;
+use Modules\Items\Entities\CategoryFinish;
+use Modules\Items\Entities\Finish;
 use Modules\Items\Entities\ItemTypeProfile;
 use Modules\Items\Entities\Product;
 use Modules\Items\Enums\ProfileThickness;
-use Modules\Items\Services\MainProductLinker;
 use Modules\Items\Support\ItemCode;
 use Modules\Items\Support\Search\ItemsSearchIndex;
 use Modules\Items\Support\Search\SearchCapabilities;
@@ -19,8 +23,8 @@ use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * شجرة الاصناف في لوحة Vue كما في النظام القديم: كل عقدة برقمها، التصنيف ← الصنف الرئيسي
- * ← اصنافه الفرعية، وجدول العقدة، والبحث، وبطاقة الصنف وبطاقة الفئة، ونافذة الكمية.
+ * شجرة الاصناف في لوحة Vue كما في النظام القديم: كل عقدة برقمها، التصنيف ← الصنف (المقطع)
+ * ← أصناف ألوانه، وجدول العقدة، والبحث، وبطاقة الصنف وبطاقة الفئة، ونافذة الكمية.
  * (كانت ItemsTreePageTest على صفحة Livewire؛ كل حالاتها هنا عبر HTTP.)
  */
 class ItemTreePagesTest extends TestCase
@@ -29,9 +33,11 @@ class ItemTreePagesTest extends TestCase
 
     private Category $category;
 
-    private Product $main;
+    private Product $item;
 
-    private Product $sub;
+    private Product $white;
+
+    private Product $mesh;
 
     private Product $door;
 
@@ -45,10 +51,12 @@ class ItemTreePagesTest extends TestCase
         $this->withoutMiddleware([\Mcamara\LaravelLocalization\Middleware\LocaleSessionRedirect::class, \Mcamara\LaravelLocalization\Middleware\LaravelLocalizationRedirectFilter::class]);
         $this->signIn(['Product View List', 'Product Create', 'Product Update', 'Category Create', 'Category Update']);
 
-        $this->category = $this->category('المنيوم الوبين', '00009');
+        $this->category = $this->category('الوبين', '00009');
 
-        $this->main = $this->product('المنيوم الوبين ابيض', '00001', 'White', 'weight');
-        $this->sub = $this->product('ثابت مجرين W45', '00001001', '809712', 'weight', ['main_product_id' => $this->main->id, 'length' => 6, 'weight_per_meter' => 0.444]);
+        // المقطع وأصناف ألوانه: كل لون صنف ابنه (parent_id) في لون التصنيف (التصنيف × اللون).
+        $this->item = $this->product('ثابت مجرين W45', 'W45', '809712', 'weight', ['length' => 6.5, 'weight_per_meter' => 1.25]);
+        $this->white = $this->colour($this->item, 'أبيض', 'W45-1');
+        $this->mesh = $this->colour($this->item, 'ميش', 'W45-2');
         $this->door = $this->product('باب 2000 دفتين', 'D-2000', 'D2000', 'simple', [], $this->category);
     }
 
@@ -93,6 +101,22 @@ class ItemTreePagesTest extends TestCase
     }
 
     /**
+     * صنف لون المقطع في لون التصنيف (التصنيف × اللون).
+     */
+    private function colour(Product $item, string $finish, string $sku): Product
+    {
+        $group = CategoryFinish::create(['category_id' => $this->category->id, 'finish_id' => Finish::create(['name' => $finish, 'is_active' => true])->id, 'is_active' => true]);
+
+        return $this->product($item->name.' - '.$finish, $sku, 'B-'.$sku, 'weight', [
+            'parent_id' => $item->id,
+            'category_finish_id' => $group->id,
+            'finish_id' => $group->finish_id,
+            'length' => $item->length,
+            'weight_per_meter' => $item->weight_per_meter,
+        ]);
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function rows(array $query): array
@@ -130,7 +154,7 @@ class ItemTreePagesTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Items/ItemTree/Index')
                 ->where('roots.0.code', '00009')
-                ->where('roots.0.name', 'المنيوم الوبين')
+                ->where('roots.0.name', 'الوبين')
                 ->where('filters.q', 'باب')
                 ->where('filters.type', 'simple')
                 ->where('filters.status', ''));
@@ -140,29 +164,44 @@ class ItemTreePagesTest extends TestCase
         $this->getJson(route('products.tree.rows', ['category' => $this->category->id]))->assertForbidden();
     }
 
-    public function test_the_tree_opens_a_category_then_a_main_item_on_its_sub_items(): void
+    public function test_the_tree_is_category_item_colour(): void
     {
+        $accessories = $this->category('اكسسوارات الوبين', '00009001', $this->category->id);
+
         $node = $this->getJson(route('products.tree.children', $this->category->id))->assertOk()->json();
 
-        // الصنف الفرعي لا يظهر في مستوى التصنيف بل داخل صنفه الرئيسي.
-        $this->assertSame([$this->main->id, $this->door->id], array_column($node['products'], 'id'));
-        $this->assertTrue($node['products'][0]['has_sub_products']);
+        // تحت التصنيف: تصنيفاته الفرعية ثم أصنافه؛ أصناف الألوان لا تظهر في مستوى التصنيف بل تحت صنفها.
+        $this->assertSame([$accessories->id], array_column($node['categories'], 'id'));
+        $this->assertSame([$this->door->id, $this->item->id], array_column($node['products'], 'id'));
+        $this->assertSame([false, true], array_column($node['products'], 'has_colours'));
         $this->assertFalse($node['has_more']);
 
-        // الجدول: الفئة نفسها صف الرأس ثم اصنافها.
+        // الجدول: التصنيف نفسه صف الرأس ثم تصنيفاته الفرعية ثم أصنافه.
         $rows = $this->rows(['category' => $this->category->id])['rows'];
-        $this->assertSame(['c'.$this->category->id, 'p'.$this->main->id, 'p'.$this->door->id], array_column($rows, 'key'));
+        $this->assertSame(['c'.$this->category->id, 'c'.$accessories->id, 'p'.$this->door->id, 'p'.$this->item->id], array_column($rows, 'key'));
         $this->assertTrue($rows[0]['is_header']);
         $this->assertSame('00009', $rows[0]['sku']);
 
-        $pieces = $this->getJson(route('products.tree.pieces', $this->main->id))->assertOk()->json();
-        $this->assertSame([$this->sub->id], array_column($pieces, 'id'));
+        // الصنف يُفتح على أصناف ألوانه.
+        $colours = $this->getJson(route('products.tree.colours', $this->item->id))->assertOk()->json();
+        $this->assertSame([$this->white->id, $this->mesh->id], array_column($colours, 'id'));
+        $this->assertSame(['ثابت مجرين W45 - أبيض', 'ثابت مجرين W45 - ميش'], array_column($colours, 'name'));
 
-        // الجدول: الصنف الرئيسي اولاً ثم اصنافه الفرعية.
-        $rows = $this->rows(['product' => $this->main->id])['rows'];
-        $this->assertSame([$this->main->id, $this->sub->id], array_column($rows, 'id'));
-        $this->assertTrue($rows[0]['is_header']);
-        $this->assertFalse($rows[1]['is_header']);
+        // الجدول: الصنف اولاً ثم أصناف ألوانه.
+        $rows = $this->rows(['product' => $this->item->id])['rows'];
+        $this->assertSame([$this->item->id, $this->white->id, $this->mesh->id], array_column($rows, 'id'));
+        $this->assertSame([true, false, false], array_column($rows, 'is_header'));
+        $this->assertSame([null, $this->item->id, $this->item->id], array_column($rows, 'parent_id'));
+        $this->assertSame([false, true, true], array_column($rows, 'is_colour'));
+
+        // انواع العقد: تصنيف وصنف وصنف لون، ولا صنف رئيسي.
+        $type = fn (string $kind, int $id): string => $this->getJson(route('products.tree.actions', ['kind' => $kind, 'id' => $id]))->assertOk()->json('type');
+        $this->assertSame('category', $type('category', $this->category->id));
+        $this->assertSame('item', $type('product', $this->item->id));
+        $this->assertSame('colour', $type('product', $this->white->id));
+
+        // الدخول الى تصنيف من الجدول يفتحه في الشجرة مع آبائه.
+        $this->getJson(route('products.tree.path', $accessories->id))->assertExactJson([$this->category->id, $accessories->id]);
     }
 
     public function test_a_category_shows_its_items_in_batches(): void
@@ -184,34 +223,13 @@ class ItemTreePagesTest extends TestCase
         $this->assertCount(51, $rows['rows']);
     }
 
-    public function test_a_category_and_its_twin_item_are_one_node(): void
+    public function test_searching_an_item_shows_that_it_opens_on_its_colours(): void
     {
-        $sapir = $this->category('المنيوم سبير sapir 1200', '00301');
-        $twin = $this->product('المنيوم سبير sapir 1200', '00301', 'SAPIR', 'weight', [], $sapir);
-        $profile = $this->product('ثابت 3 مجاري K4593', '00301001', 'K4593', 'weight', ['main_product_id' => $twin->id], $sapir);
-        $accessories = $this->category('اكسسوارات سبير', '00301002', $sapir->id);
-
-        $node = $this->getJson(route('products.tree.children', $sapir->id))->json();
-
-        // مقاطع التوأم ابناء الفئة مباشرة، والتوأم لا يتكرر عقدةً تحتها.
-        $this->assertSame([$profile->id], array_column($node['products'], 'id'));
-        $this->assertSame([$accessories->id], array_column($node['categories'], 'id'));
-
-        // رأس الجدول هو التوأم (بباركوده)، ثم الفئات الفرعية ثم الاصناف.
-        $rows = $this->rows(['category' => $sapir->id])['rows'];
-        $this->assertSame(['p'.$twin->id, 'c'.$accessories->id, 'p'.$profile->id], array_column($rows, 'key'));
-        $this->assertSame('SAPIR', $rows[0]['barcode']);
-
-        // الدخول الى فئة من الجدول يفتحها في الشجرة مع آبائها.
-        $this->getJson(route('products.tree.path', $accessories->id))->assertExactJson([$sapir->id, $accessories->id]);
-    }
-
-    public function test_searching_a_sub_item_shows_it_under_its_main_item(): void
-    {
+        // أصناف الألوان ليست في فهرس البحث: يظهر صنفها ومنه تُفتح.
         $rows = $this->rows(['q' => '809712'])['rows'];
 
-        $this->assertSame([$this->main->id, $this->sub->id], array_column($rows, 'id'));
-        $this->assertSame(['00001', '00001001'], array_column($rows, 'sku'));
+        $this->assertSame(['p'.$this->item->id], array_column($rows, 'key'));
+        $this->assertTrue($rows[0]['has_colours']);
     }
 
     public function test_searching_finds_a_category_by_its_number(): void
@@ -222,7 +240,7 @@ class ItemTreePagesTest extends TestCase
     public function test_search_filters_and_scope(): void
     {
         // تصفية النوع تُخرج صنف الوزن، والفئات لا تظهر معها.
-        $this->assertSame([], $this->rows(['q' => 'المنيوم', 'type' => 'simple'])['rows']);
+        $this->assertSame([], $this->rows(['q' => 'مجرين', 'type' => 'simple'])['rows']);
 
         // البحث داخل الفئة المختارة وفروعها فقط.
         $other = $this->category('زجاج', '00011');
@@ -320,20 +338,30 @@ class ItemTreePagesTest extends TestCase
             ->assertSessionHasErrors('synonym_product_id');
     }
 
-    public function test_the_quantity_window_shows_the_item_and_its_sub_items(): void
+    public function test_the_quantity_window_shows_the_items_colours_with_pieces_and_kg(): void
     {
-        // الرصيد لا يُكتب الا من دفتر المخزون، فيُضبط هنا مباشرة.
-        $this->main->forceFill(['stock_quantity' => 3, 'stock_weight' => 3, 'min_limit_1' => 5])->saveQuietly();
-        $this->sub->forceFill(['stock_quantity' => 40, 'stock_weight' => 120.5, 'min_limit_1' => 10])->saveQuietly();
+        $warehouse = Warehouse::create(['code' => 'WH1', 'is_active' => true]);
+        $receive = fn (array $key, float $quantity, float $weight, float $total) => app(StockLedgerService::class)->receive($key + [
+            'warehouse_id' => $warehouse->id, 'quantity' => $quantity, 'weight' => $weight,
+            'unit_cost' => $total / $quantity, 'total_cost' => $total, 'type' => StockMovementType::RECEIPT, 'date' => now()->toDateString(),
+        ]);
 
-        $rows = $this->getJson(route('products.tree.quantity', $this->main->id))->assertOk()->json();
+        // كيلو لون التصنيف وقيمته عليه (146.25 كغم)، وقطع الألوان بالعدد ووزنها المحسوب: 10 أبيض و 2 ميش.
+        $receive(['category_finish_id' => $this->white->category_finish_id], 146.25, 146.25, 2925);
+        $receive(['product_id' => $this->white->id], 10, 81.25, 0);
+        $receive(['product_id' => $this->mesh->id], 2, 16.25, 0);
+        $this->white->forceFill(['min_limit_1' => 12])->saveQuietly();
 
-        // سطر الصنف الرئيسي: عدد القطع من فروعه، والوزن كغمه هو (3) لا مجموع الوزن المحسوب.
-        $this->assertSame([$this->main->id, $this->sub->id], array_column($rows, 'id'));
-        $this->assertEquals([40, 40], array_column($rows, 'quantity'));
-        $this->assertEquals([3, 120.5], array_column($rows, 'weight'));
-        $this->assertSame([true, false], array_column($rows, 'is_total'));
-        $this->assertSame([true, false], array_column($rows, 'is_low'));
+        $rows = $this->getJson(route('products.tree.quantity', $this->item->id))->assertOk()->json();
+
+        // سطر الصنف مجموع ألوانه، ثم كل لون بقطعه وكيلوه، ومعه كيلو لون تصنيفه.
+        $this->assertSame([$this->item->id, $this->white->id, $this->mesh->id], array_column($rows, 'id'));
+        $this->assertEquals([12, 10, 2], array_column($rows, 'quantity'));
+        $this->assertEquals([97.5, 81.25, 16.25], array_column($rows, 'weight'));
+        $this->assertEquals([null, 146.25, 0], array_column($rows, 'group_weight'));
+        $this->assertSame([true, false, false], array_column($rows, 'is_total'));
+        $this->assertSame([false, true, true], array_column($rows, 'is_colour'));
+        $this->assertSame([false, true, false], array_column($rows, 'is_low'));
     }
 
     public function test_the_card_needs_the_permission_of_its_mode(): void
@@ -364,11 +392,6 @@ class ItemTreePagesTest extends TestCase
         $this->assertStringContainsString('<mark', $rows['c'.$doors->id]['html']['name']);
         $this->assertStringContainsString('أبواب', (string) $rows['p'.$item->id]['matched_in']);
 
-        // الصنف الفرعي تحت صنفه الرئيسي، والرئيسي صف سياق لا يُعدّ نتيجة.
-        $rows = $this->rows(['q' => 'مجرين'])['rows'];
-        $this->assertSame(['p'.$this->main->id, 'p'.$this->sub->id], array_column($rows, 'key'));
-        $this->assertTrue($rows[0]['is_context']);
-        $this->assertTrue($rows[1]['is_sub']);
     }
 
     /* ---------- بطاقة الصنف: نوع الصنف والالمنيوم (من ItemTypeProfilesTest) ---------- */
@@ -432,23 +455,6 @@ class ItemTreePagesTest extends TestCase
         $this->assertNull($weight->profile_thickness);
         $this->assertNull($weight->is_open_profile);
         $this->assertNull($weight->area);
-    }
-
-    /* ---------- التوأم بعد الاستيراد (من LegacyImportMainItemTest) ---------- */
-
-    public function test_a_linked_twin_is_one_row_with_its_pieces(): void
-    {
-        $twinCategory = $this->category('رئيسي', 'M1');
-        $twin = $this->product('رئيسي', 'M1', null, 'weight', [], $twinCategory);
-        $this->product('مقطع 1', 'M1001', null, 'weight', ['main_product_id' => $twin->id], $twinCategory);
-        $this->product('مقطع 2', 'M1002', null, 'weight', ['main_product_id' => $twin->id], $twinCategory);
-
-        app(MainProductLinker::class)->link(dryRun: false, createFromCategories: true);
-
-        $rows = $this->rows(['category' => $twinCategory->id])['rows'];
-
-        $this->assertSame(['M1', 'M1001', 'M1002'], array_column($rows, 'sku'));
-        $this->assertSame('product', $rows[0]['kind']);
     }
 
     private function profile(bool $aluminium): ItemTypeProfile

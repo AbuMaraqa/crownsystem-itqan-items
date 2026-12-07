@@ -406,8 +406,6 @@ class ProductSearch
             return [];
         }
 
-        $mainIds = self::idsWithSubProducts($ids);
-
         $products = self::baseQuery()
             // media is eager loaded because $product->image resolves through it,
             // and these payloads are built for whole categories at a time.
@@ -450,106 +448,17 @@ class ProductSearch
                     'service_kind' => $product->service_kind,
                     'service_cost_source' => $product->service_cost_source,
                     'unit_cost' => number_format($cost((int) $product->id), 4, '.', ''),
-                    // الصنف الفرعي لا يُضاف بنداً مستقلاً بل داخل صنفه الرئيسي.
-                    'main_product_id' => $product->main_product_id ? (int) $product->main_product_id : null,
-                    // لون صنف الوزن: يُضاف داخل سطر مجموعة سعره (التصنيف × اللون).
+                    // لون صنف الوزن: يُضاف داخل سطر لون تصنيفه (التصنيف × اللون).
                     'category_finish_id' => $product->category_finish_id ? (int) $product->category_finish_id : null,
-                    'has_sub_products' => in_array((int) $product->id, $mainIds, true),
                 ],
             ])
-            ->all();
-    }
-
-    /**
-     * الاصناف الفرعية لصنف رئيسي، مفلترة بالاسم او الكود او الباركود.
-     *
-     * اصناف الصنف الرئيسي الواحد معدودة، فالبحث بجزء من الاسم في اي موضع منه
-     * ممكن هنا دون كلفة البحث في جدول الاصناف كله.
-     *
-     * @return array<int, string>
-     */
-    public static function subProductOptions(mixed $mainProductId, string $search = '', int $limit = 25): array
-    {
-        if (blank($mainProductId)) {
-            return [];
-        }
-
-        $searchQuery = SearchQuery::from($search);
-        $like = '%'.SearchQuery::escapeLike($searchQuery->raw).'%';
-
-        return self::baseQuery()
-            ->where('main_product_id', (int) $mainProductId)
-            // كل صنف داخل الصنف الرئيسي صنف وزن.
-            ->where('pricing_type', 'weight')
-            ->when(! $searchQuery->isEmpty(), fn (Builder $query) => $query->where(function (Builder $query) use ($like, $searchQuery) {
-                $query
-                    ->where('sku', 'like', $like)
-                    ->orWhere('barcode', 'like', $like)
-                    ->orWhereHas('translations', fn (Builder $translationQuery) => $translationQuery
-                        ->whereIn('locale', self::searchLocales())
-                        ->where('name', 'like', $like));
-
-                // بالفهرس: الكلمات بأي ترتيب، وبلا فرق في الهمزات والتاء المربوطة.
-                if (SearchCapabilities::hasProductIndex()) {
-                    $index = DB::table(SearchCapabilities::productTable().' as search')->select('search.product_id');
-                    self::matchIndex($index, 'search.'.SearchCapabilities::DOCUMENT, $searchQuery, MatchMode::Contains);
-                    $query->orWhereIn($query->qualifyColumn('id'), $index);
-                }
-            }))
-            ->catalogOrder()
-            ->limit(max($limit, 1))
-            ->get()
-            ->mapWithKeys(fn (Product $product): array => [(int) $product->id => self::rememberLabel($product)])
-            ->all();
-    }
-
-    /**
-     * اسم الصنف الرئيسي لكل صنف فرعي من الاصناف المعطاة، مفهرساً بالصنف الفرعي.
-     *
-     * @param  array<int, mixed>  $ids
-     * @return array<int, string>
-     */
-    public static function mainProductLabels(array $ids): array
-    {
-        $mainIds = Product::query()
-            ->whereIn('id', collect($ids)->filter(fn ($id): bool => filled($id))->map(fn ($id): int => (int) $id)->all())
-            ->whereNotNull('main_product_id')
-            ->pluck('main_product_id', 'id')
-            ->map(fn ($id): int => (int) $id);
-
-        $labels = self::labels($mainIds->values()->all());
-
-        return $mainIds
-            ->map(fn (int $mainId): ?string => $labels[$mainId] ?? null)
-            ->filter()
-            ->mapWithKeys(fn (string $label, $id): array => [(int) $id => $label])
-            ->all();
-    }
-
-    /**
-     * ايّ من الاصناف المعطاة صنف رئيسي له اصناف فرعية.
-     *
-     * @param  array<int, int>  $ids
-     * @return array<int, int>
-     */
-    public static function idsWithSubProducts(array $ids): array
-    {
-        if ($ids === []) {
-            return [];
-        }
-
-        return Product::query()
-            ->whereIn('main_product_id', $ids)
-            ->distinct()
-            ->pluck('main_product_id')
-            ->map(fn ($id): int => (int) $id)
             ->all();
     }
 
     private static function baseQuery(): Builder
     {
         return Product::query()
-            ->select(['id', 'sku', 'barcode', 'base_price', 'parent_id', 'main_product_id', 'category_finish_id', 'weight_per_meter', 'length', 'pricing_type', 'item_type', 'service_kind', 'service_cost_source'])
+            ->select(['id', 'sku', 'barcode', 'base_price', 'parent_id', 'category_finish_id', 'weight_per_meter', 'length', 'pricing_type', 'item_type', 'service_kind', 'service_cost_source'])
             ->with(['translations' => fn ($query) => $query
                 ->select(['id', 'product_id', 'locale', 'name'])
                 ->whereIn('locale', self::searchLocales())]);

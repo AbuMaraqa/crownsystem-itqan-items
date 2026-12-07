@@ -8,8 +8,8 @@ use Modules\Items\Support\Search\SearchFilters;
 
 /**
  * Reads of the items tree page (products.tree): the lazily loaded tree, the table of the chosen
- * node, the search, the quantity window and the move targets. A category with a "twin" (a main
- * item in it numbered like it) is one node with its twin.
+ * node, the search, the quantity window and the move targets. The tree is category → item →
+ * its colour items (`parent_id`); there is no main item.
  */
 interface ItemTreeRepositoryInterface extends RepositoryInterface
 {
@@ -24,44 +24,45 @@ interface ItemTreeRepositoryInterface extends RepositoryInterface
     public function roots(): array;
 
     /**
-     * What opens under a category: its sub-categories, then its items (not the pieces of other
-     * items; the pieces of its twin instead), at most $limit items.
+     * What opens under a category: its sub-categories, then its items (not their colour items,
+     * which open under their item), at most $limit items, each with `has_colours`.
      *
      * @return array{categories: list<array<string, mixed>>, products: list<array<string, mixed>>, has_more: bool}
      */
     public function children(int $categoryId, int $limit): array;
 
     /**
-     * The pieces under a main item, `{id, sku, name}`.
+     * The colour items under an item, `{id, sku, name}`.
      *
      * @return list<array{id: int, sku: string|null, name: string|null}>
      */
-    public function pieces(int $mainId): array;
+    public function colours(int $productId): array;
 
     /**
-     * The table of the chosen node: the node itself (header row), then its children. A main
-     * item ($productId) shows its pieces; a category its sub-categories then its items.
+     * The table of the chosen node: the node itself (header row), then its children. An item
+     * ($productId) shows its colour items; a category its sub-categories then its items.
      *
      * @return array{rows: list<array<string, mixed>>, has_more: bool}
      */
     public function nodeRows(?int $categoryId, ?int $productId, int $limit): array;
 
     /**
-     * Search results: matching categories, then items by relevance, a piece under its main item.
+     * Search results: matching categories, then items by relevance.
      *
      * @return array{rows: list<array<string, mixed>>, has_more: bool, summary: array<string, mixed>}
      */
     public function searchRows(string $search, SearchFilters $filters, int $limit): array;
 
     /**
-     * Stock and limits of an item, and of its pieces when it is a main item.
+     * Stock and limits of an item (the total of its colours), then each colour item with its
+     * pieces, kg and the kg of its category colour (StockLevelService).
      *
      * @return list<array<string, mixed>>
      */
     public function quantityRows(int $productId): array;
 
     /**
-     * Destination categories of a move: plain categories only, never a main item's twin.
+     * Destination categories of a move.
      *
      * @return list<array{value: int, label: string}>
      */

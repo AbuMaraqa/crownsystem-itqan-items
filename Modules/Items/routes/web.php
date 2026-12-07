@@ -6,26 +6,26 @@ use Modules\Items\Http\Controllers\Admin\AddonController;
 use Modules\Items\Http\Controllers\Admin\AttributeController;
 use Modules\Items\Http\Controllers\Admin\BrandController;
 use Modules\Items\Http\Controllers\Admin\CategoryController;
+use Modules\Items\Http\Controllers\Admin\CategoryTreeController;
 use Modules\Items\Http\Controllers\Admin\FinishController;
+use Modules\Items\Http\Controllers\Admin\ItemTreeController;
 use Modules\Items\Http\Controllers\Admin\ItemTypeProfileController;
 use Modules\Items\Http\Controllers\Admin\LabelController;
 use Modules\Items\Http\Controllers\Admin\ManufacturerController;
 use Modules\Items\Http\Controllers\Admin\OfferController;
-use Modules\Items\Http\Controllers\Admin\PriceListController;
-use Modules\Items\Http\Controllers\Admin\TagController;
-use Modules\Items\Http\Controllers\Admin\UnitController;
-use Modules\Items\Http\Controllers\Admin\CategoryTreeController;
-use Modules\Items\Http\Controllers\Admin\ItemTreeController;
 use Modules\Items\Http\Controllers\Admin\OrderController;
+use Modules\Items\Http\Controllers\Admin\PriceListController;
 use Modules\Items\Http\Controllers\Admin\ProductBranchPricingController;
 use Modules\Items\Http\Controllers\Admin\ProductController;
 use Modules\Items\Http\Controllers\Admin\ProductUnitsAndPricesController;
+use Modules\Items\Http\Controllers\Admin\TagController;
+use Modules\Items\Http\Controllers\Admin\UnitController;
 
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::group(
         [
             'prefix' => \Mcamara\LaravelLocalization\Facades\LaravelLocalization::setLocale(),
-            'middleware' => ['localeSessionRedirect', 'localizationRedirect', 'localeViewPath']
+            'middleware' => ['localeSessionRedirect', 'localizationRedirect', 'localeViewPath'],
         ],
         function () {
             Route::group([
@@ -181,18 +181,16 @@ Route::middleware(['auth', 'verified'])->group(function () {
                 Route::prefix('products/tree')->name('products.tree')->controller(ItemTreeController::class)->group(function () {
                     Route::get('/', 'index')->name('')->can('Product View List');
                     Route::get('/children/{category}', 'children')->whereNumber('category')->name('.children')->can('Product View List');
-                    Route::get('/pieces/{product}', 'pieces')->whereNumber('product')->name('.pieces')->can('Product View List');
+                    Route::get('/colours/{product}', 'colours')->whereNumber('product')->name('.colours')->can('Product View List');
                     Route::get('/path/{category}', 'path')->whereNumber('category')->name('.path')->can('Product View List');
                     Route::get('/rows', 'rows')->name('.rows')->can('Product View List');
                     Route::get('/quantity/{product}', 'quantity')->whereNumber('product')->name('.quantity')->can('Product View List');
                     Route::get('/actions', 'actions')->name('.actions')->can('Product View List');
-                    Route::get('/lookup', 'lookup')->name('.lookup')->can('Product View List');
                     Route::get('/move-targets', 'moveTargets')->name('.move-targets')->can('Product View List');
                     Route::get('/items/new', 'createItem')->name('.items.create')->can('Product Create');
                     Route::post('/items', 'storeItem')->name('.items.store')->can('Product Create');
                     Route::get('/items/{product}', 'editItem')->whereNumber('product')->name('.items.edit')->can('Product Update');
                     Route::put('/items/{product}', 'updateItem')->whereNumber('product')->name('.items.update')->can('Product Update');
-                    Route::post('/items/{product}/copy', 'copy')->whereNumber('product')->name('.items.copy')->can('Product Create');
                     Route::put('/items/{product}/move', 'moveItem')->whereNumber('product')->name('.items.move')->can('Product Update');
                     Route::delete('/items/{product}', 'destroyItem')->whereNumber('product')->name('.items.destroy')->can('Product Delete');
                     Route::post('/categories', 'storeCategory')->name('.categories.store')->can('Category Create');
