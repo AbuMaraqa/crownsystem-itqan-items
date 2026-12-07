@@ -111,9 +111,12 @@ function addNew(): void {
     newName.value = '';
 }
 
-/** New colours get their variant for every profile on saving, unless unticked. */
+/**
+ * New colours get their item for every profile on saving only when ticked. Off by default: a profile
+ * gets a colour item in the colours it is really sold in, not in every colour of the category.
+ */
 const canCreateVariants = can('Product Create');
-const createVariants = ref(true);
+const createVariants = ref(false);
 const offersVariants = computed(() => canCreateVariants && props.profiles > 0 && form.rows.some((row) => row.id === null));
 
 /** After the server answers, the saved rows take its variant counts; unsaved edits stay. */
@@ -177,7 +180,7 @@ const cell = [controlClasses, 'h-control-sm w-24 text-end font-mono tabular-nums
             <ol class="grid gap-1 text-sm text-muted">
                 <li>{{ t('1. Each colour is a value of the Colour attribute (the Colours page).') }}</li>
                 <li>{{ t('2. Here the category picks its colours and the kg price of each; every item of the category in that colour follows it.') }}</li>
-                <li>{{ t('3. Every profile of the category has one variant per colour, with its own number, stock and cost. A colour that has variants is deactivated, not removed.') }}</li>
+                <li>{{ t('3. A profile gets a colour item only in the colours it is sold in: from the profile card, or with the «missing» button here. Each colour item has its own stock and cost. A colour that has items is deactivated, not removed.') }}</li>
             </ol>
 
             <Alert v-if="!priceLists.length" tone="warning">{{ t('There are no active price lists yet.') }}</Alert>
