@@ -404,7 +404,8 @@ class DemoPurchasingSeeder extends Seeder
             ]],
         ];
 
-        // كل مجموعة سعر (التصنيف × اللون) وألوان مقاطعها؛ لا صنف رئيسي.
+        // كل لون تصنيف (التصنيف × اللون) وأصناف ألوانه، كل صنف لون تحت مقطعه (parent_id) في التصنيف؛
+        // لا صنف رئيسي.
         $category = Category::query()->firstOrCreate(['slug' => 'demo-aluminium'], ['status' => 1, 'pricing_type' => 'weight']);
         $category->translateOrNew('ar')->name = 'ألمنيوم تجريبي';
         $category->save();
@@ -414,13 +415,17 @@ class DemoPurchasingSeeder extends Seeder
             $group = $this->groups[$groupKey] = CategoryFinish::query()->firstOrCreate(['category_id' => $category->id, 'finish_id' => $finish->id], ['is_active' => true]);
 
             foreach ($subItems as $sku => [$subName, $length, $weightPerMeter]) {
+                $measure = ['pricing_type' => 'weight', 'length' => $length, 'weight_per_meter' => $weightPerMeter];
+                $profile = $this->product($sku.'-P', $subName, $measure);
+                $profile->categories()->syncWithoutDetaching([$category->id]);
+
                 $this->products[$sku] = $this->product($sku, $subName, [
-                    'pricing_type' => 'weight',
+                    ...$measure,
+                    'parent_id' => $profile->id,
                     'category_finish_id' => $group->id,
                     'finish_id' => $finish->id,
-                    'length' => $length,
-                    'weight_per_meter' => $weightPerMeter,
                 ]);
+                $this->products[$sku]->categories()->syncWithoutDetaching([$category->id]);
             }
         }
 

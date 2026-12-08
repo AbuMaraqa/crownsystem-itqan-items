@@ -57,16 +57,12 @@ class ProductStockFieldsTest extends TestCase
         $noLimit = $this->product();
         $service = $this->product(['min_limit_1' => 10, 'item_type' => ItemType::SERVICE->value]);
 
-        $main = $this->product(['pricing_type' => 'weight', 'min_limit_1' => 10]);
-        $this->product(['pricing_type' => 'weight', 'main_product_id' => $main->id]);
-
         $ids = Product::query()->lowStock()->pluck('id')->all();
 
         $this->assertContains($low->id, $ids);
         $this->assertNotContains($enough->id, $ids);
         $this->assertNotContains($noLimit->id, $ids);
         $this->assertNotContains($service->id, $ids);
-        $this->assertNotContains($main->id, $ids);
     }
 
     public function test_the_item_stock_summary_is_read_from_the_ledger(): void

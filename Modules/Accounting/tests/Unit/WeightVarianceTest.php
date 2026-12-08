@@ -3,12 +3,16 @@
 namespace Modules\Accounting\tests\Unit;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use Modules\Accounting\Services\PurchaseOrderService;
 use Modules\Accounting\Support\ItemsGridState;
 use Modules\Accounting\Support\ItemsGridTotals;
 use Modules\Accounting\Support\WeightPieces;
 use Modules\Core\Entities\User;
 use Modules\Core\Settings\GeneralSettings;
+use Modules\Items\Entities\Category;
+use Modules\Items\Entities\CategoryFinish;
+use Modules\Items\Entities\Finish;
 use Tests\TestCase;
 
 /**
@@ -84,22 +88,33 @@ class WeightVarianceTest extends TestCase
     }
 
     /**
-     * @return array{0: \Modules\Accounting\Entities\PurchaseOrder, 1: \Modules\Items\Entities\Product}
+     * @return array{0: \Modules\Accounting\Entities\PurchaseOrder, 1: CategoryFinish}
      */
+    /**
+     * لون تصنيف يُطلب بسطر بالكيلو.
+     */
+    private function group(): CategoryFinish
+    {
+        $category = Category::create(['slug' => 'wv-'.Str::lower(Str::random(6)), 'status' => 1, 'pricing_type' => 'weight']);
+
+        return CategoryFinish::create(['category_id' => $category->id, 'finish_id' => Finish::create(['name' => 'أبيض', 'is_active' => true])->id, 'is_active' => true]);
+    }
+
     private function savedOrder(mixed $actualWeight): array
     {
         $user = User::factory()->create();
         $this->actingAs($user);
 
-        $main = ConsolidatedTestFactory::product('weight');
+        $group = $this->group();
         $sub = ConsolidatedTestFactory::product('weight', 6);
-        $sub->update(['main_product_id' => $main->id, 'weight_per_meter' => 1.2]);
+        $sub->update(['category_finish_id' => $group->id, 'finish_id' => $group->finish_id, 'weight_per_meter' => 1.2]);
 
         $order = app(PurchaseOrderService::class)->create([
             'client_id' => $user->id,
             'order_date' => now()->toDateString(),
             'items' => [[
-                'product_id' => $main->id,
+                'product_id' => null,
+                'category_finish_id' => $group->id,
                 'quantity' => 1,
                 'actual_weight' => $actualWeight,
                 // 10 قطع × 6 م × 1.2 كغم/م = 72 كغم
@@ -107,7 +122,7 @@ class WeightVarianceTest extends TestCase
             ]],
         ]);
 
-        return [$order, $main];
+        return [$order, $group];
     }
 
     public function test_the_warning_does_not_block_saving(): void
@@ -126,7 +141,7 @@ class WeightVarianceTest extends TestCase
 
     public function test_the_warning_is_also_not_blocking_on_update(): void
     {
-        [$order, $main] = $this->savedOrder(73);
+        [$order, $group] = $this->savedOrder(73);
 
         $this->assertFalse(ItemsGridState::rows($order->items)[0]['weight_variance_exceeded']);
 
@@ -138,7 +153,8 @@ class WeightVarianceTest extends TestCase
             'order_date' => now()->toDateString(),
             'items' => [[
                 'id' => $item->id,
-                'product_id' => $main->id,
+                'product_id' => null,
+                'category_finish_id' => $group->id,
                 'quantity' => 1,
                 'actual_weight' => 200,
                 'pieces' => [[
@@ -180,12 +196,12 @@ class WeightVarianceTest extends TestCase
     {
         $this->setTolerance(7.5);
 
-        $main = ConsolidatedTestFactory::product('weight');
+        $group = $this->group();
         $piece = ConsolidatedTestFactory::product('weight', 6);
-        $piece->update(['main_product_id' => $main->id, 'weight_per_meter' => 1.2]);
+        $piece->update(['category_finish_id' => $group->id, 'finish_id' => $group->finish_id, 'weight_per_meter' => 1.2]);
 
         // 10 × 6 × 1.2 = 72 كغم محسوب.
-        $line = ['product_id' => $main->id, 'unit_price' => 5, 'pieces' => [['product_id' => $piece->id, 'piece_count' => 10]]];
+        $line = ['product_id' => null, 'category_finish_id' => $group->id, 'unit_price' => 5, 'pieces' => [['product_id' => $piece->id, 'piece_count' => 10]]];
         $types = fn (float $actual): array => array_column(ItemsGridTotals::compute([$line + ['actual_weight' => $actual]])['lines'][0]['notices'], 'type');
 
         // 5 ÷ 72 ≈ 6.9% داخل 7.5%، و6 ÷ 72 ≈ 8.3% فوقها.

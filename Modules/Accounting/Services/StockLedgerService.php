@@ -30,9 +30,9 @@ use Modules\Items\Support\PriceGroupSearch;
  * - العكس يعيد نفس الطبقات تماماً: كل استهلاك مربوط بحركته. عكس دخول استُهلكت طبقته يُمنع.
  * - النقل يحمل الطبقات بسعرها وترتيبها، فلا تتغير القيمة الكلية.
  * - خروج بلا موقع محدد يسحب من الموقع الاساسي ثم الاضافية ثم غير المحدد.
- * - صنف الوزن كما في اتقان: الصنف الرئيسي يتحرك بالكغم الفعلي وقيمته، والمقطع (صنف وزن تحت
- *   صنف رئيسي) بالعدد بقيمة صفر ووزنه المحسوب للمعلومة. الرصيدان مستقلان ولا يُسوَّى احدهما
- *   بالآخر.
+ * - صنف الوزن كما في اتقان: لون التصنيف (التصنيف × اللون، category_finish_id) يتحرك بالكغم الفعلي
+ *   وقيمته، وصنف اللون (مقطع بلون) بالعدد بقيمة صفر ووزنه المحسوب للمعلومة (isGroupPiece). الرصيدان
+ *   مستقلان ولا يُسوَّى احدهما بالآخر.
  */
 class StockLedgerService
 {
@@ -62,12 +62,12 @@ class StockLedgerService
         return DB::transaction(function () use ($data, $quantity) {
             $key = StockKey::from($data);
             $warehouseId = (int) $data['warehouse_id'];
-            $isPiece = $this->isGroupPiece($key);
-            $unitCost = $isPiece ? 0.0 : max(round((float) $data['unit_cost'], 6), 0);
-            $carried = $isPiece ? collect() : $this->carriedEntries($data['layers_from'] ?? null);
+            $isGroupPiece = $this->isGroupPiece($key);
+            $unitCost = $isGroupPiece ? 0.0 : max(round((float) $data['unit_cost'], 6), 0);
+            $carried = $isGroupPiece ? collect() : $this->carriedEntries($data['layers_from'] ?? null);
             // total_cost الصريح يبقي قيمة السطر كما هي بلا تقريب كلفة الوحدة.
             $totalCost = match (true) {
-                $isPiece => 0.0,
+                $isGroupPiece => 0.0,
                 $carried->isNotEmpty() => round((float) $carried->sum('value'), 4),
                 default => round((float) ($data['total_cost'] ?? $quantity * $unitCost), 4),
             };
@@ -83,7 +83,7 @@ class StockLedgerService
 
             $movement = $this->record($data, $locationId, $quantity, $weight, $unitCost, $totalCost);
 
-            if (! $isPiece) {
+            if (! $isGroupPiece) {
                 $this->addLayers($movement, $quantity, $unitCost, $totalCost, $carried);
             }
 
@@ -109,7 +109,7 @@ class StockLedgerService
             $key = StockKey::from($data);
             $warehouseId = (int) $data['warehouse_id'];
             $cost = $this->lockedCost($key);
-            $isPiece = $this->isGroupPiece($key);
+            $isGroupPiece = $this->isGroupPiece($key);
             $explicitCost = array_key_exists('unit_cost', $data) && $data['unit_cost'] !== null ? round((float) $data['unit_cost'], 6) : null;
 
             $allocations = $this->allocate($key, $warehouseId, $data['location_id'] ?? null, $quantity);
@@ -121,15 +121,15 @@ class StockLedgerService
                 $isLast = $index === array_key_last($allocations);
                 $weight = $this->issuedWeight($balance, $take, $quantity, $requestedWeight, $remainingWeight, $isLast);
                 $remainingWeight = $remainingWeight !== null ? round($remainingWeight - $weight, 4) : null;
-                $consumed = $isPiece ? [] : $this->consumeLayers($key, $warehouseId, $take);
+                $consumed = $isGroupPiece ? [] : $this->consumeLayers($key, $warehouseId, $take);
                 $layersValue = round(array_sum(array_column($consumed, 'value')), 4);
                 $lineCost = match (true) {
-                    $isPiece => 0.0,
+                    $isGroupPiece => 0.0,
                     $explicitCost !== null => round($take * $explicitCost, 4),
                     default => $layersValue,
                 };
                 $unitCost = match (true) {
-                    $isPiece => 0.0,
+                    $isGroupPiece => 0.0,
                     $explicitCost !== null => $explicitCost,
                     default => round($layersValue / $take, 6),
                 };

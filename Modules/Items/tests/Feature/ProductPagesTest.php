@@ -149,8 +149,8 @@ class ProductPagesTest extends TestCase
         $profile = $this->product('ثابت مجرين W45', ['sku' => '00090001', 'pricing_type' => 'weight']);
         $this->product('ثابت مجرين W45 - أبيض', ['parent_id' => $profile->id, 'finish_id' => $white->id, 'pricing_type' => 'weight']);
         $this->product('ثابت مجرين W45 - ميش', ['parent_id' => $profile->id, 'finish_id' => $mesh->id, 'pricing_type' => 'weight', 'is_active' => 0]);
-        // صنف قديم كان تحت صنف رئيسي: صف عادي في تصنيفه.
-        $old = $this->product('كباس زجاج ثابت', ['sku' => 'BLT5227', 'pricing_type' => 'weight', 'main_product_id' => $profile->id]);
+        // صنف آخر بلا ألوان: صف عادي في تصنيفه.
+        $old = $this->product('كباس زجاج ثابت', ['sku' => 'BLT5227', 'pricing_type' => 'weight']);
 
         $this->get(route('products.index'))
             ->assertOk()
@@ -215,12 +215,20 @@ class ProductPagesTest extends TestCase
     public function test_delete_follows_the_deletion_blocker(): void
     {
         $this->signIn(['Product View List', 'Product Delete']);
-        $main = $this->product('رئيسي', ['pricing_type' => 'weight']);
-        $piece = $this->product('مقطع', ['pricing_type' => 'weight', 'main_product_id' => $main->id]);
+        $used = $this->product('مستخدم');
         $free = $this->product('حر');
+        $currency = \Modules\Accounting\tests\Unit\ConsolidatedTestFactory::currency();
+        $invoice = \Modules\Accounting\Entities\SalesInvoice::create([
+            'client_id' => User::factory()->create()->id,
+            'reference_no' => 'SI-'.Str::random(10),
+            'invoice_date' => now()->toDateString(),
+            'currency_id' => $currency->id,
+        ]);
+        $invoice->items()->create(['product_id' => $used->id, 'description' => 'سطر', 'quantity' => 1, 'unit_price' => 1, 'line_total' => 1]);
+        $blocked = __('This item is used in documents and cannot be deleted.');
 
-        $this->delete(route('products.destroy', $main->id))->assertSessionHas('error', __('Remove the sub-items of this main item first.'));
-        $this->assertNotNull(Product::query()->find($main->id));
+        $this->delete(route('products.destroy', $used->id))->assertSessionHas('error', $blocked);
+        $this->assertNotNull(Product::query()->find($used->id));
 
         // الحذف المفرد نهائي.
         $this->delete(route('products.destroy', $free->id))->assertSessionHas('success');
@@ -228,16 +236,12 @@ class ProductPagesTest extends TestCase
 
         // حذف التحديد يترك الممنوع ويخبر به، ويحذف الباقي حذفاً ناعماً.
         $other = $this->product('آخر');
-        $this->delete(route('products.destroy-many'), ['ids' => [$main->id, $other->id]])
+        $this->delete(route('products.destroy-many'), ['ids' => [$used->id, $other->id]])
             ->assertSessionHas('warning', __(':deleted deleted, :skipped not deleted. :reason', [
-                'deleted' => 1, 'skipped' => 1, 'reason' => __('Remove the sub-items of this main item first.'),
+                'deleted' => 1, 'skipped' => 1, 'reason' => $blocked,
             ]));
-        $this->assertNotNull(Product::query()->find($main->id));
+        $this->assertNotNull(Product::query()->find($used->id));
         $this->assertSoftDeleted($other);
-
-        // المقطع القديم صف عادي في الجدول.
-        $this->delete(route('products.destroy-many'), ['ids' => [$piece->id]])->assertSessionHas('success');
-        $this->assertSoftDeleted($piece);
     }
 
     public function test_the_barcode_dialog_lists_the_item_and_its_variations(): void

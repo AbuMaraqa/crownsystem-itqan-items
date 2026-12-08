@@ -68,12 +68,11 @@ class ItqanRowsImportTest extends TestCase
         $this->assertSame(1, $store->meta_data['default_store']);
         $this->assertSame('simple', $store->pricing_type);
 
-        $main = Product::query()->where('sku', 'QA1')->firstOrFail();
-        $this->assertSame('weight', $main->pricing_type);
-        $this->assertSame(0, (int) $main->is_active);
-        $this->assertSame('17.40', number_format((float) $main->cost_price, 2, '.', ''));
+        // a_al الذي له ابناء تصنيف لا صنف رئيسي.
+        $this->assertFalse(Product::query()->where('sku', 'QA1')->exists());
 
         $piece = Product::query()->where('sku', 'QA1001')->firstOrFail();
+        $this->assertSame('weight', $piece->pricing_type);
         $this->assertSame('0.725', rtrim(rtrim((string) $piece->weight_per_meter, '0'), '.') ?: '0');
     }
 

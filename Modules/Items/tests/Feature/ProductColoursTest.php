@@ -295,26 +295,21 @@ class ProductColoursTest extends TestCase
         $this->getJson(route('products.colours', ['categories' => [$alpine->id]]))->assertForbidden();
     }
 
-    public function test_the_item_page_has_no_main_item_meta_or_free_colour(): void
+    public function test_the_item_page_has_no_meta_or_free_colour(): void
     {
         $this->signIn();
         $alpine = $this->category('الوبين');
-        $main = $this->product('رئيسي قديم', ['pricing_type' => 'weight']);
-        $item = $this->product('مقطع', ['pricing_type' => 'weight', 'main_product_id' => $main->id]);
+        $item = $this->product('مقطع', ['pricing_type' => 'weight']);
         $item->categories()->attach($alpine->id);
 
         $this->get(route('products.edit', $item->id))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
-                ->missing('product.main_product_id')
                 ->missing('product.meta_title')
                 ->missing('product.color')
-                ->missing('subProducts')
                 ->missing('options.colors')
                 ->has('variantStock'));
 
-        // الحفظ من الصفحة لا يلمس ربط الصنف الرئيسي القديم (يُزال في المرحلة 4).
         $this->update($item, $this->editState($item))->assertSessionHasNoErrors();
-        $this->assertSame($main->id, (int) $item->refresh()->main_product_id);
     }
 }

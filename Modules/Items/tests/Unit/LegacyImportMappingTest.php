@@ -282,13 +282,13 @@ class LegacyImportMappingTest extends TestCase
             "('00422','خدمات -تم عملها ل الوم ','','a_storeNoteC1',0,'كغم','0',1,0,0,0,0,'',0,'','','','','1','','','','','Y')",
         ]);
 
-        // الجذر لا يُستورد. a_al له ابناء صنف حقيقي وله توأم فئة، و c_cont فئة ولو بلا ابناء.
+        // الجذر لا يُستورد. a_al الذي له ابناء تصنيف لا صنف رئيسي، و c_cont تصنيف ولو بلا ابناء.
         $this->assertSame(3, $stats['old_category_nodes']);
         $this->assertSame(0, $stats['products_not_imported']);
         $this->assertSame(1, $stats['first_barcode_pack_quantity_ignored']);
         $this->assertNull(Product::query()->where('sku', '0')->first());
-        $this->assertSame('22.58', $this->productBySku('00001')->cost_price);
-        $this->assertSame('Meshi 21.5', $this->productBySku('00002')->barcode);
+        $this->assertNull(Product::query()->where('sku', '00001')->first());
+        $this->assertNull(Product::query()->where('sku', '00002')->first());
 
         $profile = $this->productBySku('00001001');
         $this->assertSame('ثابت مجرين W45', $profile->translate('ar')->name);

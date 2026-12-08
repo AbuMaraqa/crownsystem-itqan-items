@@ -39,7 +39,9 @@ use Modules\Accounting\Services\StockLevelService;
 use Modules\Accounting\tests\Feature\Concerns\PriceGroupFixtures;
 use Modules\Core\Entities\Currency;
 use Modules\Core\Entities\User;
+use Modules\Items\Entities\Category;
 use Modules\Items\Entities\CategoryFinish;
+use Modules\Items\Entities\Finish;
 use Modules\Items\Entities\Product;
 use Tests\TestCase;
 
@@ -129,16 +131,16 @@ class InvoiceStockFlowTest extends TestCase
 
     public function test_purchase_invoice_of_a_weight_order_receives_the_sub_item_pieces(): void
     {
-        [$order, $subA, $subB, $main] = $this->weightPurchaseOrder();
+        [$order, $subA, $subB, $group] = $this->weightPurchaseOrder();
 
         $this->postPurchaseInvoiceFromOrder($order);
 
         $ledger = app(StockLedgerService::class);
         $this->assertSame(10.0, $ledger->onHand($subA->id, $this->warehouse->id));
         $this->assertSame(20.0, $ledger->onHand($subB->id, $this->warehouse->id));
-        // الرئيسي بالوزن الفعلي 1000 كغم وكل القيمة 3000، والمقاطع بعددها.
-        $this->assertSame(1000.0, $ledger->onHand($main->id));
-        $this->assertSame(3.0, $ledger->averageCost($main->id));
+        // لون التصنيف بالوزن الفعلي 1000 كغم وكل القيمة 3000، وأصناف اللون بعددها.
+        $this->assertSame(1000.0, $ledger->groupOnHand($group->id));
+        $this->assertSame(3.0, $ledger->groupAverageCost($group->id));
         $this->assertSame(0.0, $ledger->averageCost($subA->id));
         $this->assertSame(90.0, (float) $subA->refresh()->stock_weight);
         $this->assertSame(3000.0, $this->balance($this->warehouseAccount()));
@@ -251,15 +253,14 @@ class InvoiceStockFlowTest extends TestCase
         $this->assertSame(0, JournalEntry::query()->where('sourceable_type', $draft::class)->where('sourceable_id', $draft->id)->whereIn('status', [2, 3])->count());
     }
 
-    public function test_a_main_item_without_pieces_is_stocked_in_kg_from_an_invoice_without_order(): void
+    public function test_a_weight_item_without_a_piece_measure_is_stocked_in_kg_from_an_invoice_without_order(): void
     {
-        $main = $this->product('المنيوم سبير', 'MAIN', 'weight');
-        $this->product('عليون K3317', 'W1', 'weight', $main->id, 1.5, 6);
+        $byKg = $this->product('سلك المنيوم', 'KG1', 'weight');
 
-        $this->postPurchaseInvoice([['product_id' => $main->id, 'quantity' => 100, 'unit_price' => 3]]);
+        $this->postPurchaseInvoice([['product_id' => $byKg->id, 'quantity' => 100, 'unit_price' => 3]]);
 
-        $this->assertSame(100.0, app(StockLedgerService::class)->onHand($main->id));
-        $this->assertSame(100.0, (float) $main->refresh()->stock_weight);
+        $this->assertSame(100.0, app(StockLedgerService::class)->onHand($byKg->id));
+        $this->assertSame(100.0, (float) $byKg->refresh()->stock_weight);
         $this->assertSame(300.0, $this->balance($this->warehouseAccount()));
     }
 
@@ -340,22 +341,22 @@ class InvoiceStockFlowTest extends TestCase
 
     public function test_sales_invoice_of_a_weight_order_issues_the_sub_item_pieces(): void
     {
-        [$purchase, $subA, $subB] = $this->weightPurchaseOrder();
+        [$purchase, $subA, $subB, $group] = $this->weightPurchaseOrder();
         $this->postPurchaseInvoiceFromOrder($purchase);
 
         $order = $this->salesOrder([]);
-        $line = $order->items()->create(['product_id' => $subA->main_product_id, 'description' => 'المنيوم', 'quantity' => 1, 'unit_price' => 5, 'total_weight' => 36, 'actual_weight' => 36, 'line_total' => 180]);
+        $line = $order->items()->create(['product_id' => null, 'category_finish_id' => $group->id, 'description' => 'سبير — ميتالك 9007', 'quantity' => 1, 'unit_price' => 5, 'total_weight' => 36, 'actual_weight' => 36, 'line_total' => 180]);
         $line->pieces()->create(['product_id' => $subA->id, 'description' => $subA->name, 'piece_count' => 4, 'piece_length' => 6, 'weight_per_meter' => 1.5, 'total_weight' => 36, 'sort_order' => 0]);
         $order->update(['total_amount' => 180, 'sub_total' => 180]);
 
         $invoice = $this->postSalesInvoiceFromOrder($order->refresh());
 
-        // خرجت 4 قطع من الاول فقط، و36 كغم من الرئيسي بكلفة 3 للكغم = 108.
+        // خرجت 4 قطع من الاول فقط، و36 كغم من لون التصنيف بكلفة 3 للكغم = 108.
         $this->assertSame(36.0, (float) $invoice->items->first()->quantity);
         $this->assertSame(6.0, app(StockLedgerService::class)->onHand($subA->id));
         $this->assertSame(20.0, app(StockLedgerService::class)->onHand($subB->id));
         $this->assertSame(54.0, (float) $subA->refresh()->stock_weight);
-        $this->assertSame(964.0, app(StockLedgerService::class)->onHand($subA->main_product_id));
+        $this->assertSame(964.0, app(StockLedgerService::class)->groupOnHand($group->id));
         $this->assertSame(108.0, $this->balance($this->account('5100')));
     }
 
@@ -501,16 +502,15 @@ class InvoiceStockFlowTest extends TestCase
 
     public function test_a_weight_line_without_actual_weight_has_zero_amount_and_still_moves_its_stock(): void
     {
-        $main = $this->product('المنيوم سبير', 'MAINZ', 'weight');
-        $piece = $this->product('عليون', 'WZ1', 'weight', $main->id, 1.5, 6);
+        [$group, $piece] = $this->colourItem('WZ1');
         $simple = $this->product('مقبض', 'QZ1');
 
         $invoice = $this->postPurchaseInvoice([
-            ['product_id' => $main->id, 'unit_price' => 3, 'pieces' => [['product_id' => $piece->id, 'piece_count' => 10]]],
+            ['product_id' => null, 'category_finish_id' => $group->id, 'unit_price' => 3, 'pieces' => [['product_id' => $piece->id, 'piece_count' => 10]]],
             ['product_id' => $simple->id, 'quantity' => 2, 'unit_price' => 50],
         ]);
 
-        $line = $invoice->items->firstWhere('product_id', $main->id);
+        $line = $invoice->items->firstWhere('category_finish_id', $group->id);
 
         $this->assertSame(0.0, (float) $line->line_total);
         $this->assertSame(0.0, (float) $line->quantity);
@@ -523,7 +523,7 @@ class InvoiceStockFlowTest extends TestCase
         $this->assertSame(100.0, $this->balance($this->warehouseAccount()));
 
         $sale = $this->postSalesInvoice([
-            ['product_id' => $main->id, 'unit_price' => 5, 'pieces' => [['product_id' => $piece->id, 'piece_count' => 4]]],
+            ['product_id' => null, 'category_finish_id' => $group->id, 'unit_price' => 5, 'pieces' => [['product_id' => $piece->id, 'piece_count' => 4]]],
             ['product_id' => $simple->id, 'quantity' => 1, 'unit_price' => 70],
         ]);
 
@@ -613,11 +613,10 @@ class InvoiceStockFlowTest extends TestCase
 
     public function test_the_actual_weight_sets_the_amount_and_leaves_stock_weight_on_the_pieces(): void
     {
-        $main = $this->product('المنيوم سبير', 'MAINA', 'weight');
-        $piece = $this->product('عليون', 'WA1', 'weight', $main->id, 1.5, 6);
+        [$group, $piece] = $this->colourItem('WA1');
 
         $invoice = $this->postPurchaseInvoice([
-            ['product_id' => $main->id, 'unit_price' => 3, 'actual_weight' => 100, 'pieces' => [['product_id' => $piece->id, 'piece_count' => 10]]],
+            ['product_id' => null, 'category_finish_id' => $group->id, 'unit_price' => 3, 'actual_weight' => 100, 'pieces' => [['product_id' => $piece->id, 'piece_count' => 10]]],
         ]);
 
         $this->assertSame(300.0, (float) $invoice->total_amount);
@@ -626,12 +625,11 @@ class InvoiceStockFlowTest extends TestCase
 
     public function test_a_document_whose_only_line_has_no_actual_weight_is_saved_but_refused_at_posting(): void
     {
-        $main = $this->product('المنيوم سبير', 'MAINR', 'weight');
-        $piece = $this->product('عليون', 'WR1', 'weight', $main->id, 1.5, 6);
+        [$group, $piece] = $this->colourItem('WR1');
         $service = app(SalesInvoiceService::class);
 
         $draft = $service->create($this->invoiceData($this->customer, [
-            ['product_id' => $main->id, 'unit_price' => 5, 'pieces' => [['product_id' => $piece->id, 'piece_count' => 4]]],
+            ['product_id' => null, 'category_finish_id' => $group->id, 'unit_price' => 5, 'pieces' => [['product_id' => $piece->id, 'piece_count' => 4]]],
         ]));
 
         $this->assertSame(0.0, (float) $draft->total_amount);
@@ -689,7 +687,7 @@ class InvoiceStockFlowTest extends TestCase
         return $warehouse;
     }
 
-    private function product(string $name, string $barcode, string $pricingType = 'simple', ?int $mainId = null, float $weightPerMeter = 0, float $length = 0): Product
+    private function product(string $name, string $barcode, string $pricingType = 'simple', ?int $groupId = null, float $weightPerMeter = 0, float $length = 0): Product
     {
         $product = new Product([
             'slug' => 'inv-'.Str::random(8),
@@ -699,7 +697,7 @@ class InvoiceStockFlowTest extends TestCase
             'cost_price' => 8,
             'sale_price' => 20,
             'pricing_type' => $pricingType,
-            'main_product_id' => $mainId,
+            'category_finish_id' => $groupId,
             'weight_per_meter' => $weightPerMeter ?: null,
             'length' => $length ?: null,
         ]);
@@ -708,6 +706,19 @@ class InvoiceStockFlowTest extends TestCase
         $product->save();
 
         return $product;
+    }
+
+    /**
+     * صنف لون (عليون: 6 م × 1.5 = 9 كغم للقطعة) في لون تصنيف يُطلب بسطر بالكيلو.
+     *
+     * @return array{0: CategoryFinish, 1: Product}
+     */
+    private function colourItem(string $barcode): array
+    {
+        $category = Category::create(['slug' => 'sapir-'.Str::lower(Str::random(5)), 'status' => 1, 'pricing_type' => 'weight']);
+        $group = CategoryFinish::create(['category_id' => $category->id, 'finish_id' => Finish::create(['name' => 'أبيض '.$barcode, 'is_active' => true])->id, 'is_active' => true]);
+
+        return [$group, $this->product('عليون', $barcode, 'weight', $group->id, 1.5, 6)];
     }
 
     private function service(string $name): Product
@@ -719,21 +730,23 @@ class InvoiceStockFlowTest extends TestCase
     }
 
     /**
-     * صنف رئيسي موزون (3 للكغ) بقطعتين: الاول 10 قطع × 6 م × 1.5 = 90 كغ، الثاني 20 × 6 × 0.75 = 90 كغ،
-     * وقيمة البند 3000 (بوزن 1000 كغ).
+     * سطر لون تصنيف (سبير × ميتالك 9007) بالكيلو (3 للكغ) بصنفي لون: الاول 10 قطع × 6 م × 1.5 = 90 كغ،
+     * الثاني 20 × 6 × 0.75 = 90 كغ، وقيمة البند 3000 (بوزن 1000 كغ).
      *
-     * @return array{0: PurchaseOrder, 1: Product, 2: Product, 3: Product}
+     * @return array{0: PurchaseOrder, 1: Product, 2: Product, 3: CategoryFinish}
      */
     private function weightPurchaseOrder(): array
     {
-        $main = $this->product('المنيوم سبير لون ميتالك 9007', 'MAIN1', 'weight');
-        $subA = $this->product('عليون 3 مجاري K3317', 'BLT476', 'weight', $main->id, 1.5, 6);
-        $subB = $this->product('حلق 4500 K3403', 'BLT352', 'weight', $main->id, 0.75, 6);
+        $category = Category::create(['slug' => 'sapir-'.Str::lower(Str::random(5)), 'status' => 1, 'pricing_type' => 'weight']);
+        $group = CategoryFinish::create(['category_id' => $category->id, 'finish_id' => Finish::create(['name' => 'ميتالك 9007', 'is_active' => true])->id, 'is_active' => true]);
+        $subA = $this->product('عليون 3 مجاري K3317', 'BLT476', 'weight', $group->id, 1.5, 6);
+        $subB = $this->product('حلق 4500 K3403', 'BLT352', 'weight', $group->id, 0.75, 6);
 
         $order = $this->purchaseOrder([]);
         $item = $order->items()->create([
-            'product_id' => $main->id,
-            'description' => $main->name,
+            'product_id' => null,
+            'category_finish_id' => $group->id,
+            'description' => 'سبير — ميتالك 9007',
             'quantity' => 1,
             'unit_price' => 3,
             'line_total' => 3000,
@@ -745,7 +758,7 @@ class InvoiceStockFlowTest extends TestCase
         $item->pieces()->create(['product_id' => $subB->id, 'description' => $subB->name, 'piece_count' => 20, 'piece_length' => 6, 'weight_per_meter' => 0.75, 'total_weight' => 90, 'sort_order' => 1]);
         $order->update(['sub_total' => 3000, 'total_amount' => 3000]);
 
-        return [$order->refresh(), $subA, $subB, $main];
+        return [$order->refresh(), $subA, $subB, $group];
     }
 
     /**

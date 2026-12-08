@@ -33,6 +33,9 @@ use Modules\Accounting\Services\StockTransferService;
 use Modules\Accounting\Services\WarehouseLayoutService;
 use Modules\Core\Entities\Currency;
 use Modules\Core\Entities\User;
+use Modules\Items\Entities\Category;
+use Modules\Items\Entities\CategoryFinish;
+use Modules\Items\Entities\Finish;
 use Modules\Items\Entities\Product;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
@@ -135,10 +138,10 @@ class InventoryFlowTest extends TestCase
 
         $ledger = app(StockLedgerService::class);
         $this->assertSame(4.0, $ledger->onHand($subA->id, $this->warehouse->id));
-        // المقطع بلا كلفة. الرئيسي: 4 قطع × 9 كغم = 36 كغم من 180، وقيمتها 3000 × 36 ÷ 180 = 600.
+        // صنف اللون بلا كلفة. لون التصنيف: 4 قطع × 9 كغم = 36 كغم من 180، وقيمتها 3000 × 36 ÷ 180 = 600.
         $this->assertSame(0.0, $ledger->averageCost($subA->id));
-        $this->assertSame(36.0, $ledger->onHand($subA->main_product_id, $this->warehouse->id));
-        $this->assertSame(16.666667, $ledger->averageCost($subA->main_product_id));
+        $this->assertSame(36.0, $ledger->groupOnHand($subA->category_finish_id, $this->warehouse->id));
+        $this->assertSame(16.666667, $ledger->groupAverageCost($subA->category_finish_id));
         $this->assertSame(4.0, (float) Product::find($subA->id)->stock_quantity);
         $this->assertSame(PurchaseOrderStatus::CONFIRMED, $order->refresh()->status);
 
@@ -359,16 +362,15 @@ class InventoryFlowTest extends TestCase
 
     // ---------------------------------------------------------------- helpers
 
-    public function test_a_main_item_holds_an_opening_balance_in_kg(): void
+    public function test_a_weight_item_without_a_piece_measure_holds_an_opening_balance_in_kg(): void
     {
-        $main = $this->product('بدون دهان 1025', 'M-1025', 'weight');
-        $this->product('ثابت 3 مجاري', 'S-1025', 'weight', $main->id, 1.2, 5);
+        $byKg = $this->product('سلك المنيوم', 'KG-1025', 'weight');
 
-        $this->openingBalance($main, [[1, null, 10]]);
+        $this->openingBalance($byKg, [[1, null, 10]]);
 
-        $this->assertSame(1.0, app(StockLedgerService::class)->onHand($main->id));
-        $this->assertSame(1.0, (float) $main->refresh()->stock_weight);
-        $this->assertSame(10.0, app(StockLedgerService::class)->averageCost($main->id));
+        $this->assertSame(1.0, app(StockLedgerService::class)->onHand($byKg->id));
+        $this->assertSame(1.0, (float) $byKg->refresh()->stock_weight);
+        $this->assertSame(10.0, app(StockLedgerService::class)->averageCost($byKg->id));
     }
 
     private function warehouse(string $name, string $code): Warehouse
@@ -380,7 +382,7 @@ class InventoryFlowTest extends TestCase
         return $warehouse;
     }
 
-    private function product(string $name, string $barcode, string $pricingType = 'simple', ?int $mainId = null, float $weightPerMeter = 0, float $length = 0): Product
+    private function product(string $name, string $barcode, string $pricingType = 'simple', ?int $groupId = null, float $weightPerMeter = 0, float $length = 0): Product
     {
         $product = new Product([
             'slug' => 'inv-'.Str::random(8),
@@ -389,7 +391,7 @@ class InventoryFlowTest extends TestCase
             'base_price' => 10,
             'cost_price' => 8,
             'pricing_type' => $pricingType,
-            'main_product_id' => $mainId,
+            'category_finish_id' => $groupId,
             'weight_per_meter' => $weightPerMeter ?: null,
             'length' => $length ?: null,
         ]);
@@ -401,20 +403,23 @@ class InventoryFlowTest extends TestCase
     }
 
     /**
-     * صنف رئيسي موزون (3 للكغ) بقطعتين: الاول 10 قطع × 6 م × 1.5 = 90 كغ، الثاني 20 × 6 × 0.75 = 90 كغ.
+     * سطر لون تصنيف (سبير × ميتالك 9007) بالكيلو (3 للكغ) بصنفي لون: الاول 10 قطع × 6 م × 1.5 = 90 كغ،
+     * الثاني 20 × 6 × 0.75 = 90 كغ.
      *
      * @return array{0: PurchaseOrder, 1: Product, 2: Product}
      */
     private function weightPurchaseOrder(): array
     {
-        $main = $this->product('المنيوم سبير لون ميتالك 9007', 'MAIN1', 'weight');
-        $subA = $this->product('عليون 3 مجاري K3317', 'BLT476', 'weight', $main->id, 1.5, 6);
-        $subB = $this->product('حلق 4500 K3403', 'BLT352', 'weight', $main->id, 0.75, 6);
+        $category = Category::create(['slug' => 'sapir-'.Str::lower(Str::random(5)), 'status' => 1, 'pricing_type' => 'weight']);
+        $group = CategoryFinish::create(['category_id' => $category->id, 'finish_id' => Finish::create(['name' => 'ميتالك 9007', 'is_active' => true])->id, 'is_active' => true]);
+        $subA = $this->product('عليون 3 مجاري K3317', 'BLT476', 'weight', $group->id, 1.5, 6);
+        $subB = $this->product('حلق 4500 K3403', 'BLT352', 'weight', $group->id, 0.75, 6);
 
         $order = $this->order(3000);
         $item = $order->items()->create([
-            'product_id' => $main->id,
-            'description' => $main->name,
+            'product_id' => null,
+            'category_finish_id' => $group->id,
+            'description' => 'سبير — ميتالك 9007',
             'quantity' => 1,
             'unit_price' => 3,
             'line_total' => 3000,

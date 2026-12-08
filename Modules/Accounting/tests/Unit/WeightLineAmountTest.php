@@ -2,13 +2,15 @@
 
 namespace Modules\Accounting\tests\Unit;
 
-use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Modules\Accounting\Support\ItemsGridState;
 use Modules\Accounting\Support\ItemsGridTotals;
 use Modules\Accounting\Support\WeightPieces;
 use Modules\Core\Entities\User;
+use Modules\Items\Entities\Category;
+use Modules\Items\Entities\CategoryFinish;
+use Modules\Items\Entities\Finish;
 use Modules\Items\Entities\Product;
 use Tests\TestCase;
 
@@ -39,9 +41,9 @@ class WeightLineAmountTest extends TestCase
 
     public function test_line_keeps_the_calculated_weight_when_the_actual_is_empty(): void
     {
-        [$main, $piece] = $this->mainWithPiece();
+        [$group, $piece] = $this->groupWithPiece();
 
-        $line = WeightPieces::line(['pieces' => [['product_id' => $piece->id, 'piece_count' => 10]]], $main);
+        $line = WeightPieces::line(['category_finish_id' => $group->id, 'pieces' => [['product_id' => $piece->id, 'piece_count' => 10]]], null);
 
         $this->assertSame(72.0, $line['total_weight']);
         $this->assertNull($line['actual_weight']);
@@ -51,9 +53,9 @@ class WeightLineAmountTest extends TestCase
 
     public function test_line_prices_by_the_actual_weight_when_entered(): void
     {
-        [$main, $piece] = $this->mainWithPiece();
+        [$group, $piece] = $this->groupWithPiece();
 
-        $line = WeightPieces::line(['actual_weight' => '80', 'pieces' => [['product_id' => $piece->id, 'piece_count' => 10]]], $main);
+        $line = WeightPieces::line(['category_finish_id' => $group->id, 'actual_weight' => '80', 'pieces' => [['product_id' => $piece->id, 'piece_count' => 10]]], null);
 
         $this->assertSame(80.0, $line['pricing_weight']);
         $this->assertSame(72.0, $line['total_weight']);
@@ -61,17 +63,19 @@ class WeightLineAmountTest extends TestCase
 
     public function test_a_weight_line_without_pieces_is_priced_by_its_entered_quantity(): void
     {
-        [$main] = $this->mainWithPiece();
+        // صنف وزن بلا قياس قطعة يُباع بالكغم.
+        $byKg = new Product(['slug' => 'kg-'.Str::random(8), 'base_price' => 0, 'pricing_type' => 'weight']);
+        $byKg->save();
 
-        $this->assertNull(WeightPieces::line(['quantity' => 90], $main)['pricing_weight']);
-        $this->assertSame(50.0, WeightPieces::line(['quantity' => 90, 'actual_weight' => 50], $main)['pricing_weight']);
+        $this->assertNull(WeightPieces::line(['quantity' => 90], $byKg)['pricing_weight']);
+        $this->assertSame(50.0, WeightPieces::line(['quantity' => 90, 'actual_weight' => 50], $byKg)['pricing_weight']);
     }
 
     public function test_a_reopened_zero_line_passes_the_quantity_rule(): void
     {
-        [$main, $piece] = $this->mainWithPiece();
-        $item = new \Modules\Accounting\Entities\SalesInvoiceItem(['product_id' => $main->id, 'quantity' => 0, 'total_weight' => 72, 'unit_price' => 5]);
-        $item->setRelation('product', $main);
+        [$group, $piece] = $this->groupWithPiece();
+        $item = new \Modules\Accounting\Entities\SalesInvoiceItem(['product_id' => null, 'category_finish_id' => $group->id, 'quantity' => 0, 'total_weight' => 72, 'unit_price' => 5]);
+        $item->setRelation('product', null);
         $item->setRelation('pieces', collect([new \Modules\Accounting\Entities\SalesInvoiceItemPiece(['product_id' => $piece->id, 'piece_count' => 10, 'total_weight' => 72])]));
 
         $rows = ItemsGridState::rows([$item], quantityIsWeight: true);
@@ -82,9 +86,9 @@ class WeightLineAmountTest extends TestCase
 
     public function test_the_page_totals_use_the_same_rule_and_keep_the_return_factor(): void
     {
-        [$main, $piece] = $this->mainWithPiece();
+        [$group, $piece] = $this->groupWithPiece();
         // 10 قطع × 6 م × 1.2 = 72 كغم نظري.
-        $line = ['product_id' => $main->id, 'unit_price' => 5, 'pieces' => [['product_id' => $piece->id, 'piece_count' => 10]]];
+        $line = ['product_id' => null, 'category_finish_id' => $group->id, 'unit_price' => 5, 'pieces' => [['product_id' => $piece->id, 'piece_count' => 10]]];
         $totals = fn (array $item): array => ItemsGridTotals::compute([$item])['lines'][0];
 
         $this->assertSame(0.0, (float) $totals($line)['line_total']);
@@ -110,15 +114,17 @@ class WeightLineAmountTest extends TestCase
     }
 
     /**
-     * @return array{0: Product, 1: Product}
+     * لون تصنيف (سطر بالكيلو) وصنف لون فيه: 6 م × 1.2 كغم/م.
+     *
+     * @return array{0: CategoryFinish, 1: Product}
      */
-    private function mainWithPiece(): array
+    private function groupWithPiece(): array
     {
-        $main = new Product(['slug' => 'main-'.Str::random(8), 'base_price' => 0, 'pricing_type' => 'weight']);
-        $main->save();
-        $piece = new Product(['slug' => 'piece-'.Str::random(8), 'base_price' => 0, 'pricing_type' => 'weight', 'main_product_id' => $main->id, 'length' => 6, 'weight_per_meter' => 1.2]);
+        $category = Category::create(['slug' => 'wl-'.Str::lower(Str::random(6)), 'status' => 1, 'pricing_type' => 'weight']);
+        $group = CategoryFinish::create(['category_id' => $category->id, 'finish_id' => Finish::create(['name' => 'أبيض', 'is_active' => true])->id, 'is_active' => true]);
+        $piece = new Product(['slug' => 'piece-'.Str::random(8), 'base_price' => 0, 'pricing_type' => 'weight', 'category_finish_id' => $group->id, 'finish_id' => $group->finish_id, 'length' => 6, 'weight_per_meter' => 1.2]);
         $piece->save();
 
-        return [$main, $piece];
+        return [$group, $piece];
     }
 }

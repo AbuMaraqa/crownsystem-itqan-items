@@ -78,11 +78,12 @@ class StockFollowUpService
     }
 
     /**
-     * «اسم الصنف - اللون» كما يظهر في الاشعار والقسم.
+     * «اسم الصنف - اللون» كما يظهر في الاشعار والقسم. اسم صنف اللون فيه لونه («W45 - أبيض»)، فلا
+     * يُضاف الا اللون المكتوب على الصنف.
      */
     public function itemLabel(Product $product): string
     {
-        $color = $product->effective_color;
+        $color = filled($product->color) ? $product->color : null;
 
         return trim($product->name.($color ? ' - '.$color : ''));
     }
@@ -97,7 +98,7 @@ class StockFollowUpService
     public function groups(StockFollowUpCategory $category, string $search = ''): Collection
     {
         $alerts = StockAlert::query()
-            ->with(['product.translations', 'product.unit.translations'])
+            ->with(['product.translations', 'product.unit.translations', 'product.finish'])
             ->whereHas('product', function (Builder $query) use ($category, $search) {
                 $category->scope($query);
 
@@ -160,7 +161,7 @@ class StockFollowUpService
     // ---------------------------------------------------------------- اقتراح الطلب
 
     /**
-     * @return array{by_max: array, by_usage: array}|null  null للصنف غير المراقَب
+     * @return array{by_max: array, by_usage: array}|null null للصنف غير المراقَب
      */
     public function suggestions(Product $product, ?float $quantity = null): ?array
     {

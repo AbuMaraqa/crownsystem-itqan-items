@@ -124,6 +124,19 @@ class DemoPurchasingScenariosTest extends TestCase
         $this->assertNotNull($line->pieces->first()->purchase_order_item_piece_id);
     }
 
+    public function test_demo_colour_items_sit_under_their_profile_in_the_demo_category(): void
+    {
+        foreach (['DEMO-1025-01', 'DEMO-1025-02', 'DEMO-4500-01'] as $sku) {
+            $colour = $this->product($sku);
+            $profile = Product::query()->find($colour->parent_id);
+
+            $this->assertNotNull($profile, "{$sku} has no profile");
+            $this->assertNull($profile->parent_id);
+            $this->assertSame('weight', $profile->pricing_type);
+            $this->assertSame(['demo-aluminium'], $profile->categories()->pluck('slug')->all());
+        }
+    }
+
     public function test_quotation_states_are_all_represented_and_reseeding_adds_nothing(): void
     {
         $draft = PurchaseOrder::query()->where('notes', DemoPurchasingSeeder::NOTE_PREFIX.'Draft quotation')->firstOrFail();

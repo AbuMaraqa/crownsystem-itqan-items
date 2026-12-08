@@ -90,7 +90,6 @@ class Product extends Model implements HasMedia, TranslatableContract
         'is_digital',
         'meta_data',
         'parent_id',
-        'main_product_id',
         'finish_id',
         'category_finish_id',
         'synonym_product_id',
@@ -297,20 +296,16 @@ class Product extends Model implements HasMedia, TranslatableContract
     }
 
     /**
-     * سبب منع حذف الصنف، او null إن جاز حذفه. الصنف الرئيسي لا يُحذف وتحته اصناف فرعية،
-     * والصنف المستخدم في مستند لا يُحذف لان بنده يفقد صنفه ثم يسقط عند حفظ المستند.
+     * سبب منع حذف الصنف، او null إن جاز حذفه: الصنف المستخدم في مستند لا يُحذف لان بنده يفقد
+     * صنفه ثم يسقط عند حفظ المستند.
      */
     public function deletionBlocker(): ?string
     {
-        if (static::withTrashed()->where('main_product_id', $this->id)->exists()) {
-            return __('Remove the sub-items of this main item first.');
-        }
-
         return $this->hasDocumentLines() ? __('This item is used in documents and cannot be deleted.') : null;
     }
 
     /**
-     * هل للصنف سطر في مستند (رئيسي او قطعة) او حركة مخزون؟
+     * هل للصنف سطر في مستند (سطر او قطعة في سطر لون تصنيف) او حركة مخزون؟
      */
     public function hasDocumentLines(): bool
     {
@@ -364,7 +359,7 @@ class Product extends Model implements HasMedia, TranslatableContract
     }
 
     /**
-     * مجموعة السعر (التصنيف × اللون) التي يُقرأ منها سعر الكيلو لهذا المتغيّر.
+     * لون التصنيف (التصنيف × اللون) الذي يُقرأ منها سعر الكيلو لصنف اللون، وعليه كيلوه.
      */
     public function categoryFinish(): BelongsTo
     {
@@ -372,19 +367,11 @@ class Product extends Model implements HasMedia, TranslatableContract
     }
 
     /**
-     * الصنف الرئيسي لصنف الوزن الفرعي، وعليه سعر الكيلوغرام.
-     */
-    public function mainProduct(): BelongsTo
-    {
-        return $this->belongsTo(Product::class, 'main_product_id');
-    }
-
-    /**
-     * لون الصنف: لونه ان كُتب، والا لون نوع الالمنيوم (الصنف الرئيسي) الذي يتبعه.
+     * لون الصنف للعرض: لونه ان كُتب، والا اسم لونه (Finish) لصنف اللون.
      */
     public function getEffectiveColorAttribute(): ?string
     {
-        return filled($this->color) ? $this->color : ($this->mainProduct?->color ?: null);
+        return filled($this->color) ? $this->color : ($this->finish?->name ?: null);
     }
 
     /**
@@ -395,14 +382,6 @@ class Product extends Model implements HasMedia, TranslatableContract
     public static function colorOptions(): array
     {
         return static::query()->whereNotNull('color')->where('color', '!=', '')->distinct()->orderBy('color')->pluck('color')->all();
-    }
-
-    /**
-     * الاصناف الفرعية (المقاطع) المندرجة تحت هذا الصنف الرئيسي.
-     */
-    public function subProducts(): HasMany
-    {
-        return $this->hasMany(Product::class, 'main_product_id');
     }
 
     /**
@@ -428,8 +407,8 @@ class Product extends Model implements HasMedia, TranslatableContract
      */
     /*******  650b6af4-fb5c-48f4-87f1-be182d251b22  *******/
     /**
-     * رابط فريد من الاسم. اسم المقطع يتكرر بين الالوان وداخل الصنف الرئيسي، فيُضاف رقم
-     * بدل خطأ التكرار. المحذوف يُعدّ لان فهرس الرابط يشمله.
+     * رابط فريد من الاسم. الاسم قد يتكرر، فيُضاف رقم بدل خطأ التكرار. المحذوف يُعدّ لان فهرس
+     * الرابط يشمله.
      */
     public static function uniqueSlug(?string $name, ?int $ignoreId = null): string
     {
@@ -610,32 +589,14 @@ class Product extends Model implements HasMedia, TranslatableContract
     }
 
     /**
-     * الاصناف الرئيسية (انواع الالمنيوم): لها اصناف فرعية مرتبطة بها، ورصيدها مجموع رصيد فروعها.
-     */
-    public function scopeMainItems($query)
-    {
-        return $query->whereIn($query->qualifyColumn('id'), static::query()->select('main_product_id')->whereNotNull('main_product_id'));
-    }
-
-    /**
-     * كل الاصناف ما عدا الرئيسية: الاصناف التي يُرحَّل عليها مخزون فعلاً.
-     */
-    public function scopeWithoutMainItems($query)
-    {
-        return $query->whereNotIn($query->qualifyColumn('id'), static::query()->select('main_product_id')->whereNotNull('main_product_id'));
-    }
-
-    /**
      * السلع التي وصل رصيدها الى حد اعادة الطلب (الحد الادنى 1) او اقل منه.
-     * نفس قاعدة حالة المخزون في شاشة الارصدة (StockStatus)، والصنف الرئيسي يُستثنى
-     * لان رصيده مجموع فروعه وكل فرع يُنبَّه عنه وحده.
+     * نفس قاعدة حالة المخزون في شاشة الارصدة (StockStatus).
      */
     public function scopeLowStock($query)
     {
         return $query->where($query->qualifyColumn('item_type'), '!=', ItemType::SERVICE->value)
             ->where($query->qualifyColumn('min_limit_1'), '>', 0)
-            ->whereColumn($query->qualifyColumn('stock_quantity'), '<=', $query->qualifyColumn('min_limit_1'))
-            ->withoutMainItems();
+            ->whereColumn($query->qualifyColumn('stock_quantity'), '<=', $query->qualifyColumn('min_limit_1'));
     }
 
     public function getPriceAttribute()

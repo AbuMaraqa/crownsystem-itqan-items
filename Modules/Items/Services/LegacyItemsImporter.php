@@ -112,8 +112,8 @@ class LegacyItemsImporter
             'old_product_rows_selected' => count($productOldIds),
             'inactive_old_rows' => $inactiveRows,
             'rows_with_missing_names' => $missingNames,
-            'current_db_products' => (int) $pdo->query('SELECT COUNT(*) FROM ' . $this->tableSql('products'))->fetchColumn(),
-            'current_db_categories' => (int) $pdo->query('SELECT COUNT(*) FROM ' . $this->tableSql('categories'))->fetchColumn(),
+            'current_db_products' => (int) $pdo->query('SELECT COUNT(*) FROM '.$this->tableSql('products'))->fetchColumn(),
+            'current_db_categories' => (int) $pdo->query('SELECT COUNT(*) FROM '.$this->tableSql('categories'))->fetchColumn(),
         ];
 
         foreach ($summary as $key => $value) {
@@ -250,8 +250,7 @@ class LegacyItemsImporter
     }
 
     /**
-     * @param array<string, array<string, mixed>> $items
-     *
+     * @param  array<string, array<string, mixed>>  $items
      * @return array{0: array<string, string>, 1: array<int, string>, 2: int, 3: int}
      */
     private function classifyOldItems(array $items, bool $allNodesAsProducts): array
@@ -301,8 +300,8 @@ class LegacyItemsImporter
                 continue;
             }
 
-            // a_al له ابناء صنف حقيقي بتكلفته وباركوده، وله توأم فئة يبقي شكل الشجرة.
-            if ($allNodesAsProducts || ! isset($categoryOldIds[$this->legacyKey($id)]) || $this->isMainItemRow($item)) {
+            // العقدة التي لها ابناء تصنيف فقط، ولا صنف رئيسي يُنشأ منها.
+            if ($allNodesAsProducts || ! isset($categoryOldIds[$this->legacyKey($id)])) {
                 $productOldIds[] = $id;
             }
         }
@@ -311,10 +310,9 @@ class LegacyItemsImporter
     }
 
     /**
-     * @param array<string, array<string, mixed>> $items
-     * @param array<string, string> $categoryOldIds
-     * @param array<int, string> $productOldIds
-     *
+     * @param  array<string, array<string, mixed>>  $items
+     * @param  array<string, string>  $categoryOldIds
+     * @param  array<int, string>  $productOldIds
      * @return array<string, int>
      */
     private function bulkImport(PDO $pdo, array $items, array $categoryOldIds, array $productOldIds, string $now, ?callable $logger): array
@@ -397,8 +395,8 @@ class LegacyItemsImporter
     }
 
     /**
-     * @param array<string, array<string, mixed>> $items
-     * @param array<int, string> $categoryOldIdList
+     * @param  array<string, array<string, mixed>>  $items
+     * @param  array<int, string>  $categoryOldIdList
      */
     private function upsertCategories(PDO $pdo, array $items, array $categoryOldIdList, string $now): void
     {
@@ -438,9 +436,9 @@ class LegacyItemsImporter
     }
 
     /**
-     * @param array<string, array<string, mixed>> $items
-     * @param array<int, string> $categoryOldIdList
-     * @param array<string, int> $categoryIdByOldId
+     * @param  array<string, array<string, mixed>>  $items
+     * @param  array<int, string>  $categoryOldIdList
+     * @param  array<string, int>  $categoryIdByOldId
      */
     private function updateCategoryParents(PDO $pdo, array $items, array $categoryOldIdList, array $categoryIdByOldId, string $now): void
     {
@@ -474,17 +472,17 @@ class LegacyItemsImporter
                 $parentSql = $parentKey === '' ? 'NULL' : '?';
                 $params = $parentKey === '' ? [$now, ...$chunk] : [(int) $parentKey, $now, ...$chunk];
 
-                $pdo->prepare('UPDATE ' . $this->tableSql('categories') . " SET parent_id = {$parentSql}, updated_at = ? WHERE id IN ({$placeholders})")
+                $pdo->prepare('UPDATE '.$this->tableSql('categories')." SET parent_id = {$parentSql}, updated_at = ? WHERE id IN ({$placeholders})")
                     ->execute($params);
             }
         }
     }
 
     /**
-     * @param array<string, array<string, mixed>> $items
-     * @param array<int, string> $categoryOldIdList
-     * @param array<string, int> $categoryIdByOldId
-     * @param array<string, int> $stats
+     * @param  array<string, array<string, mixed>>  $items
+     * @param  array<int, string>  $categoryOldIdList
+     * @param  array<string, int>  $categoryIdByOldId
+     * @param  array<string, int>  $stats
      */
     private function upsertCategoryTranslations(PDO $pdo, array $items, array $categoryOldIdList, array $categoryIdByOldId, array &$stats, string $now): void
     {
@@ -533,8 +531,8 @@ class LegacyItemsImporter
     }
 
     /**
-     * @param array<string, array<string, mixed>> $items
-     * @param array<int, string> $productOldIds
+     * @param  array<string, array<string, mixed>>  $items
+     * @param  array<int, string>  $productOldIds
      */
     private function upsertProducts(PDO $pdo, array $items, array $productOldIds, string $now, ?callable $logger, LegacyUnitResolver $units): void
     {
@@ -685,10 +683,10 @@ class LegacyItemsImporter
     }
 
     /**
-     * @param array<string, array<string, mixed>> $items
-     * @param array<int, string> $productOldIds
-     * @param array<string, int> $productIdBySku
-     * @param array<string, int> $stats
+     * @param  array<string, array<string, mixed>>  $items
+     * @param  array<int, string>  $productOldIds
+     * @param  array<string, int>  $productIdBySku
+     * @param  array<string, int>  $stats
      */
     private function insertProductTranslations(PDO $pdo, array $items, array $productOldIds, array $productIdBySku, array &$stats, string $now): void
     {
@@ -729,12 +727,12 @@ class LegacyItemsImporter
     }
 
     /**
-     * @param array<string, array<string, mixed>> $items
-     * @param array<int, string> $productOldIds
-     * @param array<string, int> $productIdBySku
-     * @param array<string, string> $categoryOldIds
-     * @param array<string, int> $categoryIdByOldId
-     * @param array<string, int> $stats
+     * @param  array<string, array<string, mixed>>  $items
+     * @param  array<int, string>  $productOldIds
+     * @param  array<string, int>  $productIdBySku
+     * @param  array<string, string>  $categoryOldIds
+     * @param  array<string, int>  $categoryIdByOldId
+     * @param  array<string, int>  $stats
      */
     private function insertProductCategoryLinks(
         PDO $pdo,
@@ -758,15 +756,12 @@ class LegacyItemsImporter
 
             $item = $items[$this->legacyKey($oldId)];
 
-            // الصنف الرئيسي في تصنيفه التوأم مع مقاطعه، كما ينشئه MainProductLinker.
-            $categoryId = $this->isMainItemRow($item) && isset($categoryOldIds[$this->legacyKey($oldId)])
-                ? ($categoryIdByOldId[$oldId] ?? null)
-                : $this->nearestCategoryIdFromMap(
-                    $this->normalizeLegacyId($item['ItemParent'] ?? null),
-                    $items,
-                    $categoryOldIds,
-                    $categoryIdByOldId
-                );
+            $categoryId = $this->nearestCategoryIdFromMap(
+                $this->normalizeLegacyId($item['ItemParent'] ?? null),
+                $items,
+                $categoryOldIds,
+                $categoryIdByOldId
+            );
             if (! $categoryId) {
                 continue;
             }
@@ -791,10 +786,10 @@ class LegacyItemsImporter
     /**
      * الباركودات بعد الاول في الصنف القديم، بكميات عبواتها.
      *
-     * @param array<string, array<string, mixed>> $items
-     * @param array<int, string> $productOldIds
-     * @param array<string, int> $productIdBySku
-     * @param array<string, int> $stats
+     * @param  array<string, array<string, mixed>>  $items
+     * @param  array<int, string>  $productOldIds
+     * @param  array<string, int>  $productIdBySku
+     * @param  array<string, int>  $stats
      */
     private function insertLegacyBarcodes(array $items, array $productOldIds, array $productIdBySku, array &$stats): void
     {
@@ -822,10 +817,10 @@ class LegacyItemsImporter
     }
 
     /**
-     * @param array<string, array<string, mixed>> $items
-     * @param array<int, string> $productOldIds
-     * @param array<string, int> $productIdBySku
-     * @param array<string, int> $stats
+     * @param  array<string, array<string, mixed>>  $items
+     * @param  array<int, string>  $productOldIds
+     * @param  array<string, int>  $productIdBySku
+     * @param  array<string, int>  $stats
      */
     private function insertEnglishNames(array $items, array $productOldIds, array $productIdBySku, array &$stats): void
     {
@@ -848,9 +843,9 @@ class LegacyItemsImporter
     }
 
     /**
-     * @param array<string, array<string, mixed>> $items
-     * @param array<string, string> $categoryOldIds
-     * @param array<string, int> $categoryIdByOldId
+     * @param  array<string, array<string, mixed>>  $items
+     * @param  array<string, string>  $categoryOldIds
+     * @param  array<string, int>  $categoryIdByOldId
      */
     private function nearestCategoryIdFromMap(string $oldParentId, array $items, array $categoryOldIds, array $categoryIdByOldId): ?int
     {
@@ -871,10 +866,10 @@ class LegacyItemsImporter
     }
 
     /**
-     * @param array<int, string> $columns
-     * @param array<int, array<int, mixed>> $rows
-     * @param array<int, string> $conflict  المفتاح الفريد الذي يُعرف به الصف الموجود (PostgreSQL وSQLite)
-     * @param array<string, string> $updates  عمود => UPSERT_* عند وجود الصف
+     * @param  array<int, string>  $columns
+     * @param  array<int, array<int, mixed>>  $rows
+     * @param  array<int, string>  $conflict  المفتاح الفريد الذي يُعرف به الصف الموجود (PostgreSQL وSQLite)
+     * @param  array<string, string>  $updates  عمود => UPSERT_* عند وجود الصف
      */
     private function bulkUpsert(PDO $pdo, string $table, array $columns, array $rows, array $conflict, array $updates, int $batchSize): void
     {
@@ -886,9 +881,9 @@ class LegacyItemsImporter
             }
 
             $columnSql = implode(', ', array_map(fn (string $column): string => $this->quoteIdentifier($column), $columns));
-            $rowPlaceholder = '(' . implode(', ', array_fill(0, count($columns), '?')) . ')';
+            $rowPlaceholder = '('.implode(', ', array_fill(0, count($columns), '?')).')';
             $placeholders = implode(', ', array_fill(0, count($chunk), $rowPlaceholder));
-            $sql = 'INSERT INTO ' . $this->quoteIdentifier($table) . " ({$columnSql}) VALUES {$placeholders} {$upsertSql}";
+            $sql = 'INSERT INTO '.$this->quoteIdentifier($table)." ({$columnSql}) VALUES {$placeholders} {$upsertSql}";
 
             $values = [];
             foreach ($chunk as $row) {
@@ -900,8 +895,8 @@ class LegacyItemsImporter
     }
 
     /**
-     * @param array<int, string> $columns
-     * @param array<int, array<int, mixed>> $rows
+     * @param  array<int, string>  $columns
+     * @param  array<int, array<int, mixed>>  $rows
      */
     private function bulkInsert(PDO $pdo, string $table, array $columns, array $rows): void
     {
@@ -910,9 +905,9 @@ class LegacyItemsImporter
         }
 
         $columnSql = implode(', ', array_map(fn (string $column): string => $this->quoteIdentifier($column), $columns));
-        $rowPlaceholder = '(' . implode(', ', array_fill(0, count($columns), '?')) . ')';
+        $rowPlaceholder = '('.implode(', ', array_fill(0, count($columns), '?')).')';
         $placeholders = implode(', ', array_fill(0, count($rows), $rowPlaceholder));
-        $sql = 'INSERT INTO ' . $this->quoteIdentifier($table) . " ({$columnSql}) VALUES {$placeholders}";
+        $sql = 'INSERT INTO '.$this->quoteIdentifier($table)." ({$columnSql}) VALUES {$placeholders}";
 
         $values = [];
         foreach ($rows as $row) {
@@ -923,8 +918,7 @@ class LegacyItemsImporter
     }
 
     /**
-     * @param array<int, mixed> $values
-     *
+     * @param  array<int, mixed>  $values
      * @return array<string, bool>
      */
     private function fetchExistingValues(PDO $pdo, string $table, string $column, array $values): array
@@ -937,7 +931,7 @@ class LegacyItemsImporter
             }
 
             $placeholders = implode(',', array_fill(0, count($chunk), '?'));
-            $stmt = $pdo->prepare('SELECT ' . $this->quoteIdentifier($column) . ' FROM ' . $this->quoteIdentifier($table) . ' WHERE ' . $this->quoteIdentifier($column) . " IN ({$placeholders})");
+            $stmt = $pdo->prepare('SELECT '.$this->quoteIdentifier($column).' FROM '.$this->quoteIdentifier($table).' WHERE '.$this->quoteIdentifier($column)." IN ({$placeholders})");
             $stmt->execute($chunk);
 
             foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $value) {
@@ -949,8 +943,7 @@ class LegacyItemsImporter
     }
 
     /**
-     * @param array<int, string> $oldIds
-     *
+     * @param  array<int, string>  $oldIds
      * @return array<string, int>
      */
     private function fetchIdMapByLegacySlug(PDO $pdo, string $table, string $prefix, array $oldIds): array
@@ -975,8 +968,7 @@ class LegacyItemsImporter
     }
 
     /**
-     * @param array<int, mixed> $values
-     *
+     * @param  array<int, mixed>  $values
      * @return array<string, int>
      */
     private function fetchIdMapByColumn(PDO $pdo, string $table, string $column, array $values): array
@@ -992,9 +984,8 @@ class LegacyItemsImporter
     }
 
     /**
-     * @param array<int, mixed> $values
-     * @param array<int, string> $selectColumns
-     *
+     * @param  array<int, mixed>  $values
+     * @param  array<int, string>  $selectColumns
      * @return array<int, array<string, mixed>>
      */
     private function fetchRowsByColumn(PDO $pdo, string $table, string $column, array $values, array $selectColumns): array
@@ -1008,7 +999,7 @@ class LegacyItemsImporter
             }
 
             $placeholders = implode(',', array_fill(0, count($chunk), '?'));
-            $stmt = $pdo->prepare("SELECT {$selectSql} FROM " . $this->quoteIdentifier($table) . ' WHERE ' . $this->quoteIdentifier($column) . " IN ({$placeholders})");
+            $stmt = $pdo->prepare("SELECT {$selectSql} FROM ".$this->quoteIdentifier($table).' WHERE '.$this->quoteIdentifier($column)." IN ({$placeholders})");
             $stmt->execute($chunk);
             array_push($rows, ...$stmt->fetchAll(PDO::FETCH_ASSOC));
         }
@@ -1017,7 +1008,7 @@ class LegacyItemsImporter
     }
 
     /**
-     * @param array<int, mixed> $ids
+     * @param  array<int, mixed>  $ids
      */
     private function deleteByIds(PDO $pdo, string $table, string $column, array $ids, ?string $extraWhere = null): int
     {
@@ -1029,12 +1020,12 @@ class LegacyItemsImporter
             }
 
             $placeholders = implode(',', array_fill(0, count($chunk), '?'));
-            $where = $this->quoteIdentifier($column) . " IN ({$placeholders})";
+            $where = $this->quoteIdentifier($column)." IN ({$placeholders})";
             if ($extraWhere) {
                 $where .= " AND {$extraWhere}";
             }
 
-            $stmt = $pdo->prepare('DELETE FROM ' . $this->quoteIdentifier($table) . " WHERE {$where}");
+            $stmt = $pdo->prepare('DELETE FROM '.$this->quoteIdentifier($table)." WHERE {$where}");
             $stmt->execute($chunk);
             $deleted += $stmt->rowCount();
         }
@@ -1043,7 +1034,7 @@ class LegacyItemsImporter
     }
 
     /**
-     * @param array<int, mixed> $ids
+     * @param  array<int, mixed>  $ids
      */
     private function countExistingByIds(PDO $pdo, string $table, string $column, array $ids, ?string $extraWhere = null): int
     {
@@ -1055,12 +1046,12 @@ class LegacyItemsImporter
             }
 
             $placeholders = implode(',', array_fill(0, count($chunk), '?'));
-            $where = $this->quoteIdentifier($column) . " IN ({$placeholders})";
+            $where = $this->quoteIdentifier($column)." IN ({$placeholders})";
             if ($extraWhere) {
                 $where .= " AND {$extraWhere}";
             }
 
-            $stmt = $pdo->prepare('SELECT COUNT(*) FROM ' . $this->quoteIdentifier($table) . " WHERE {$where}");
+            $stmt = $pdo->prepare('SELECT COUNT(*) FROM '.$this->quoteIdentifier($table)." WHERE {$where}");
             $stmt->execute($chunk);
             $count += (int) $stmt->fetchColumn();
         }
@@ -1103,7 +1094,7 @@ class LegacyItemsImporter
                 $values = $this->parseSqlTuple($tuple, $lineNo);
 
                 if (count($values) !== 24) {
-                    throw new RuntimeException('Unexpected value count at line ' . $lineNo . ': ' . count($values));
+                    throw new RuntimeException('Unexpected value count at line '.$lineNo.': '.count($values));
                 }
 
                 $row = $this->mapOldItem($values);
@@ -1184,7 +1175,7 @@ class LegacyItemsImporter
         while ($i < $length) {
             $char = $source[$i];
 
-            if ($char === "\\") {
+            if ($char === '\\') {
                 $next = $source[$i + 1] ?? '';
                 $value .= match ($next) {
                     '0' => "\0",
@@ -1196,6 +1187,7 @@ class LegacyItemsImporter
                     default => $next,
                 };
                 $i += 2;
+
                 continue;
             }
 
@@ -1203,6 +1195,7 @@ class LegacyItemsImporter
                 if (($source[$i + 1] ?? '') === "'") {
                     $value .= "'";
                     $i += 2;
+
                     continue;
                 }
 
@@ -1217,8 +1210,7 @@ class LegacyItemsImporter
     }
 
     /**
-     * @param array<int, mixed> $values
-     *
+     * @param  array<int, mixed>  $values
      * @return array<string, mixed>
      */
     private function mapOldItem(array $values): array
@@ -1241,7 +1233,7 @@ class LegacyItemsImporter
     }
 
     /**
-     * @param array<string, mixed> $item
+     * @param  array<string, mixed>  $item
      */
     private function productMetaData(array $item): string
     {
@@ -1269,13 +1261,13 @@ class LegacyItemsImporter
     }
 
     /**
-     * @param array<string, mixed> $item
+     * @param  array<string, mixed>  $item
      */
     private function translationName(array $item, string $fallbackId): string
     {
         $name = trim((string) ($item['ItemString'] ?? ''));
         if ($name === '') {
-            $name = 'Item ' . $fallbackId;
+            $name = 'Item '.$fallbackId;
         }
 
         return $this->limitString($name, 255);
@@ -1286,7 +1278,7 @@ class LegacyItemsImporter
         $clean = preg_replace('/[^A-Za-z0-9]+/', '-', $id);
         $clean = trim((string) $clean, '-');
 
-        return strtolower($prefix . '-' . ($clean !== '' ? $clean : sha1($id)));
+        return strtolower($prefix.'-'.($clean !== '' ? $clean : sha1($id)));
     }
 
     private function normalizeLegacyId($value): string
@@ -1296,11 +1288,11 @@ class LegacyItemsImporter
 
     private function legacyKey($value): string
     {
-        return 'legacy:' . $this->normalizeLegacyId($value);
+        return 'legacy:'.$this->normalizeLegacyId($value);
     }
 
     /**
-     * @param array<string, mixed> $item
+     * @param  array<string, mixed>  $item
      */
     private function isCategoryRow(array $item): bool
     {
@@ -1308,15 +1300,7 @@ class LegacyItemsImporter
     }
 
     /**
-     * @param array<string, mixed> $item
-     */
-    private function isMainItemRow(array $item): bool
-    {
-        return trim((string) ($item['ItemType'] ?? '')) === 'a_al';
-    }
-
-    /**
-     * @param array<string, mixed> $item
+     * @param  array<string, mixed>  $item
      */
     private function isActive(array $item): bool
     {
@@ -1373,8 +1357,8 @@ class LegacyItemsImporter
     /**
      * ما يلي VALUES في الادراج: ON DUPLICATE KEY UPDATE في MySQL، وON CONFLICT في PostgreSQL وSQLite.
      *
-     * @param array<int, string> $conflict
-     * @param array<string, string> $updates
+     * @param  array<int, string>  $conflict
+     * @param  array<string, string>  $updates
      */
     private function upsertClause(string $table, array $conflict, array $updates): string
     {
@@ -1383,10 +1367,10 @@ class LegacyItemsImporter
 
         foreach ($updates as $column => $mode) {
             $target = $this->quoteIdentifier($column);
-            $current = $mysql ? $target : $this->quoteIdentifier($table) . '.' . $target;
+            $current = $mysql ? $target : $this->quoteIdentifier($table).'.'.$target;
             $incoming = $mysql ? "VALUES({$target})" : "EXCLUDED.{$target}";
 
-            $sets[] = $target . ' = ' . match ($mode) {
+            $sets[] = $target.' = '.match ($mode) {
                 self::UPSERT_NEW => $incoming,
                 self::UPSERT_KEEP => "COALESCE({$current}, {$incoming})",
                 self::UPSERT_KEEP_NON_BLANK => "COALESCE(NULLIF({$current}, ''), {$incoming})",
@@ -1395,12 +1379,12 @@ class LegacyItemsImporter
         }
 
         if ($mysql) {
-            return 'ON DUPLICATE KEY UPDATE ' . implode(', ', $sets);
+            return 'ON DUPLICATE KEY UPDATE '.implode(', ', $sets);
         }
 
         $conflictSql = implode(', ', array_map(fn (string $column): string => $this->quoteIdentifier($column), $conflict));
 
-        return "ON CONFLICT ({$conflictSql}) DO UPDATE SET " . implode(', ', $sets);
+        return "ON CONFLICT ({$conflictSql}) DO UPDATE SET ".implode(', ', $sets);
     }
 
     private function usesMysql(): bool
@@ -1410,7 +1394,7 @@ class LegacyItemsImporter
 
     private function table(string $name): string
     {
-        return config('items.table_prefix', 'items_') . $name;
+        return config('items.table_prefix', 'items_').$name;
     }
 
     private function tableSql(string $name): string

@@ -44,11 +44,11 @@ class ConsolidatedPurchaseOrderMainItemDisplayTest extends TestCase
     {
         $po = ConsolidatedTestFactory::purchaseOrder();
 
-        $mainProduct = ConsolidatedTestFactory::product('weight');
-        $mainProduct->update(['sku' => '00088']);
+        $sapirProduct = ConsolidatedTestFactory::product('weight');
+        $sapirProduct->update(['sku' => '00088']);
 
         $sapir = $po->items()->create([
-            'product_id' => $mainProduct->id,
+            'product_id' => $sapirProduct->id,
             'description' => 'المنيوم سبير F40 SAPIR',
             'quantity' => 1,
             'unit_price' => 21,

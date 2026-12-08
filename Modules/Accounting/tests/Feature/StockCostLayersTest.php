@@ -4,7 +4,6 @@ namespace Modules\Accounting\tests\Feature;
 
 use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Modules\Accounting\Entities\ProductCost;
 use Modules\Accounting\Entities\StockBalance;
@@ -214,33 +213,6 @@ class StockCostLayersTest extends TestCase
         $this->assertSame(30.0, (float) $layer->remaining_value);
         $this->assertSame(10.0, (float) $layer->unit_cost);
         $this->assertSame(30.0, (float) ProductCost::query()->where('product_id', $this->product->id)->value('value'));
-    }
-
-    public function test_the_migration_seeds_one_opening_layer_per_product_and_keeps_its_value(): void
-    {
-        $second = $this->makeWarehouse('WH2');
-        $main = $this->makeProduct(['pricing_type' => 'weight']);
-        $piece = $this->makeProduct(['pricing_type' => 'weight', 'main_product_id' => $main->id]);
-
-        foreach ([[$this->product, $this->warehouse, 6], [$this->product, $second, 2], [$piece, $this->warehouse, 3]] as [$product, $warehouse, $quantity]) {
-            StockBalance::query()->create(['product_id' => $product->id, 'warehouse_id' => $warehouse->id, 'location_id' => 0, 'quantity' => $quantity, 'weight' => 0]);
-        }
-
-        // متوسط قديم: 8 قطع بقيمة 100.
-        ProductCost::query()->create(['product_id' => $this->product->id, 'quantity' => 8, 'value' => 100, 'average_cost' => 12.5]);
-        ProductCost::query()->create(['product_id' => $piece->id, 'quantity' => 3, 'value' => 30, 'average_cost' => 10]);
-
-        DB::table(config('accounting.table_prefix').'stock_cost_layers')->delete();
-        $migration = require base_path('Modules/Accounting/database/migrations/2026_11_05_100000_create_accounting_stock_cost_layers_tables.php');
-        $migration->seedOpeningLayers();
-
-        // 100 × 6 ÷ 8 = 75، والباقي 25.
-        $this->assertSame(75.0, $this->layersValue($this->warehouse));
-        $this->assertSame(25.0, $this->layersValue($second));
-        $this->assertSame(0, StockCostLayer::query()->where('product_id', $piece->id)->count());
-
-        // البيع بعدها يخرج بسعر الافتتاح 12.5.
-        $this->assertSame(-25.0, (float) $this->out(2)->sum('total_cost'));
     }
 
     // ------------------------------------------------------------ helpers

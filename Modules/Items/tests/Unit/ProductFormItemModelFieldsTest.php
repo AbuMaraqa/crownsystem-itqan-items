@@ -230,22 +230,22 @@ class ProductFormItemModelFieldsTest extends TestCase
         $this->assertSame(1, $product->tags()->count());
     }
 
-    public function test_a_piece_keeps_its_cost_and_editing_a_weight_item_keeps_saved_prices(): void
+    public function test_a_colourless_weight_item_keeps_its_cost_and_editing_a_weight_item_keeps_saved_prices(): void
     {
-        $main = $this->categorizedProduct();
-        $main->forceFill(['pricing_type' => 'weight', 'base_price' => 15, 'sale_price' => 17, 'cost_price' => 9])->save();
+        $profile = $this->categorizedProduct();
+        $profile->forceFill(['pricing_type' => 'weight', 'base_price' => 15, 'sale_price' => 17, 'cost_price' => 9])->save();
         $piece = $this->categorizedProduct();
-        $piece->forceFill(['pricing_type' => 'weight', 'main_product_id' => $main->id, 'cost_price' => 3])->save();
+        $piece->forceFill(['pricing_type' => 'weight', 'cost_price' => 3])->save();
 
         $this->save($piece, ['cost_price' => '50', 'base_price' => '50'])->assertSessionHasNoErrors();
         $this->assertEquals(3, $piece->refresh()->cost_price);
         $this->assertEquals(0, $piece->base_price);
 
-        $this->save($main, ['base_price' => '', 'sale_price' => ''])->assertSessionHasNoErrors();
+        $this->save($profile, ['base_price' => '', 'sale_price' => ''])->assertSessionHasNoErrors();
 
-        $main->refresh();
-        $this->assertEquals(15, $main->base_price);
-        $this->assertEquals(17, $main->sale_price);
-        $this->assertEquals(9, $main->cost_price);
+        $profile->refresh();
+        $this->assertEquals(15, $profile->base_price);
+        $this->assertEquals(17, $profile->sale_price);
+        $this->assertEquals(9, $profile->cost_price);
     }
 }

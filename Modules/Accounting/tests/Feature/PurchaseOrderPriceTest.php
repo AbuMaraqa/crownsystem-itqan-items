@@ -22,6 +22,9 @@ use Modules\Accounting\Services\PurchaseQuotationService;
 use Modules\Accounting\tests\Unit\ConsolidatedTestFactory;
 use Modules\Core\Entities\Currency;
 use Modules\Core\Entities\User;
+use Modules\Items\Entities\Category;
+use Modules\Items\Entities\CategoryFinish;
+use Modules\Items\Entities\Finish;
 use Modules\Items\Entities\Product;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
@@ -89,21 +92,22 @@ class PurchaseOrderPriceTest extends TestCase
     public function test_the_order_saves_its_price_and_totals(): void
     {
         $simple = $this->product('simple');
-        [$main, $piece] = $this->weightItems();
+        [$group, $piece] = $this->weightItems();
 
         $order = $this->order([
             ['product_id' => $simple->id, 'quantity' => 10, 'unit_price' => 8],
             // 8 كغم فعلي × 11 = 88
-            ['product_id' => $main->id, 'quantity' => 1, 'unit_price' => 11, 'actual_weight' => 8, 'pieces' => [$this->piece($piece)]],
+            ['product_id' => null, 'category_finish_id' => $group->id, 'quantity' => 1, 'unit_price' => 11, 'actual_weight' => 8, 'pieces' => [$this->piece($piece)]],
             // وزن بلا وزن فعلي: السعر يبقى والمبلغ صفر.
-            ['product_id' => $main->id, 'quantity' => 1, 'unit_price' => 11, 'pieces' => [$this->piece($piece)]],
+            ['product_id' => null, 'category_finish_id' => $group->id, 'quantity' => 1, 'unit_price' => 11, 'pieces' => [$this->piece($piece)]],
         ]);
 
-        $items = $order->items->values();
-        $this->assertSame(80.0, (float) $items[0]->line_total);
-        $this->assertSame(88.0, (float) $items[1]->line_total);
-        $this->assertSame(11.0, (float) $items[2]->unit_price);
-        $this->assertSame(0.0, (float) $items[2]->line_total);
+        $groupLines = $order->items->where('category_finish_id', $group->id);
+        $withoutActual = $groupLines->firstWhere('actual_weight', null);
+        $this->assertSame(80.0, (float) $order->items->firstWhere('product_id', $simple->id)->line_total);
+        $this->assertSame(88.0, (float) $groupLines->first(fn ($item) => (float) $item->actual_weight === 8.0)->line_total);
+        $this->assertSame(11.0, (float) $withoutActual->unit_price);
+        $this->assertSame(0.0, (float) $withoutActual->line_total);
         $this->assertSame(168.0, (float) $order->sub_total);
         $this->assertSame(168.0, (float) $order->total_amount);
     }
@@ -164,24 +168,24 @@ class PurchaseOrderPriceTest extends TestCase
 
     public function test_line_values_follow_the_order_price(): void
     {
-        [$main, $piece] = $this->weightItems();
+        [$group, $piece] = $this->weightItems();
         $unpriced = $this->product('a');
         ConsolidatedTestFactory::averageCost($unpriced, 8);
         $order = $this->confirmed([
             // وزن بلا وزن فعلي: الوزن المحسوب 7.602 × 11 = 83.622
-            ['product_id' => $main->id, 'quantity' => 1, 'unit_price' => 11, 'pieces' => [$this->piece($piece)]],
+            ['product_id' => null, 'category_finish_id' => $group->id, 'quantity' => 1, 'unit_price' => 11, 'pieces' => [$this->piece($piece)]],
             // وزن بوزن فعلي: 8 × 11 = 88
-            ['product_id' => $main->id, 'quantity' => 1, 'unit_price' => 11, 'actual_weight' => 8, 'pieces' => [$this->piece($piece)]],
+            ['product_id' => null, 'category_finish_id' => $group->id, 'quantity' => 1, 'unit_price' => 11, 'actual_weight' => 8, 'pieces' => [$this->piece($piece)]],
             // بلا سعر: كلفة مؤقتة من متوسط تكلفة الصنف (لا من سعر البيع) 8 × 5 = 40
             ['product_id' => $unpriced->id, 'quantity' => 5, 'unit_price' => 0],
         ]);
 
         $values = app(GoodsReceiptService::class)->lineValues($order);
-        $items = $order->items->values();
+        $groupLines = $order->items->where('category_finish_id', $group->id);
 
-        $this->assertSame(83.622, $values[$items[0]->id]);
-        $this->assertSame(88.0, $values[$items[1]->id]);
-        $this->assertSame(40.0, $values[$items[2]->id]);
+        $this->assertSame(83.622, $values[$groupLines->firstWhere('actual_weight', null)->id]);
+        $this->assertSame(88.0, $values[$groupLines->first(fn ($item) => (float) $item->actual_weight === 8.0)->id]);
+        $this->assertSame(40.0, $values[$order->items->firstWhere('product_id', $unpriced->id)->id]);
     }
 
     public function test_the_page_prices_lines_from_the_supplier_and_offers_to_reprice_on_party_change(): void
@@ -258,14 +262,17 @@ class PurchaseOrderPriceTest extends TestCase
     }
 
     /**
-     * @return array{0: Product, 1: Product}
+     * لون تصنيف (سطر بالكيلو) وصنف لون فيه.
+     *
+     * @return array{0: CategoryFinish, 1: Product}
      */
     private function weightItems(): array
     {
-        $main = $this->product('main', ['pricing_type' => 'weight', 'base_price' => 0, 'cost_price' => null]);
-        $piece = $this->product('piece', ['pricing_type' => 'weight', 'main_product_id' => $main->id, 'base_price' => 0, 'cost_price' => null, 'length' => 6, 'weight_per_meter' => 1.267]);
+        $category = Category::create(['slug' => 'po-cat-'.Str::lower(Str::random(6)), 'status' => 1, 'pricing_type' => 'weight']);
+        $group = CategoryFinish::create(['category_id' => $category->id, 'finish_id' => Finish::create(['name' => 'أبيض', 'is_active' => true])->id, 'is_active' => true]);
+        $piece = $this->product('piece', ['pricing_type' => 'weight', 'category_finish_id' => $group->id, 'finish_id' => $group->finish_id, 'base_price' => 0, 'cost_price' => null, 'length' => 6, 'weight_per_meter' => 1.267]);
 
-        return [$main, $piece];
+        return [$group, $piece];
     }
 
     /**

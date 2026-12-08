@@ -8,10 +8,9 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 use Modules\Core\Support\Itqan\ItqanStages;
 use Modules\Core\Support\Search\SearchIndex;
+use Modules\Items\Console\Commands\AssignColourlessGroups;
 use Modules\Items\Console\Commands\BackfillLegacyFields;
 use Modules\Items\Console\Commands\ItqanCategoryMap;
-use Modules\Items\Console\Commands\AssignColourlessGroups;
-use Modules\Items\Console\Commands\LinkMainProducts;
 use Modules\Items\Console\Commands\RebuildSearchIndex;
 use Modules\Items\Console\Commands\ResetCatalog;
 use Modules\Items\Entities\BrandTranslation;
@@ -57,7 +56,7 @@ class ItemsServiceProvider extends ServiceProvider
 
         // مراحل نقل إتقان الخاصة بالاصناف.
         $stages = $this->app->make(ItqanStages::class);
-        // الكتالوج الجديد (التصميم 2026-11-21) يأخذ مكان ItqanItemsStage، الذي يبقى ملفاً حتى المرحلة 4.
+        // الكتالوج (التصميم 2026-11-21): التصنيف ← المقطع ← أصناف ألوانه.
         $stages->register('items', ItqanCatalogStage::class);
         $stages->register('prices', ItqanPricesStage::class);
     }
@@ -111,7 +110,6 @@ class ItemsServiceProvider extends ServiceProvider
         $this->commands([
             BackfillLegacyFields::class,
             ItqanCategoryMap::class,
-            LinkMainProducts::class,
             RebuildSearchIndex::class,
             ResetCatalog::class,
             AssignColourlessGroups::class,

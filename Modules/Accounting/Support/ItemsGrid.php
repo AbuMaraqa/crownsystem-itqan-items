@@ -323,21 +323,21 @@ final class ItemsGrid
         }
 
         // صنف الوزن بلا قياس قطعة يُعدّ بالكغم، ولون المقطع بالقطع.
-        $isMain = app(StockLedgerService::class)->storesByWeight($product);
-        $isPiece = $product->pricing_type === 'weight' && ! $isMain;
+        $byWeight = app(StockLedgerService::class)->storesByWeight($product);
+        $byPieces = $product->pricing_type === 'weight' && ! $byWeight;
         $warehouseId = filled($warehouseId) ? (int) $warehouseId : null;
 
         $sum = fn (?int $warehouse): float => (float) StockBalance::query()
             ->where('product_id', $product->id)
             ->when($warehouse, fn ($query) => $query->where('warehouse_id', $warehouse))
-            ->sum($isMain ? 'weight' : 'quantity');
+            ->sum($byWeight ? 'weight' : 'quantity');
         $balance = fn (?int $warehouse): string => number_format($sum($warehouse), 2, '.', '');
         $total = $sum(null);
 
         // رصيد كل المخازن بلون حالته من حدوده، وهو لون صف السطر نفسه.
         $status = LineStockStatus::of($product, $total);
 
-        $cost = $isPiece || ! $user->can('Product Update')
+        $cost = $byPieces || ! $user->can('Product Update')
             ? null
             : app(StockLedgerService::class)->averageCost($product->id);
 
@@ -348,7 +348,7 @@ final class ItemsGrid
             'all' => number_format($total, 2, '.', ''),
             'tone' => $status['tone'] ?? null,
             'status' => $status['label'] ?? null,
-            'unit' => $isMain ? __('kg') : ($isPiece ? __('pcs') : ''),
+            'unit' => $byWeight ? __('kg') : ($byPieces ? __('pcs') : ''),
             'cost' => $cost === null ? null : number_format($cost, 2, '.', ''),
         ];
     }
