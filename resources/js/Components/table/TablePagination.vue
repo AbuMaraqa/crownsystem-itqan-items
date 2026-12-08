@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 
+import SelectBox from '@/Components/form/SelectBox.vue';
 import { t } from '@/lib/i18n';
 import { ChevronLeft, ChevronRight } from '@/lib/icons';
 import type { TableMeta } from '@/types/table';
@@ -18,18 +19,28 @@ const pages = computed<(number | null)[]>(() => {
     return sorted.flatMap((page, index) => (index > 0 && page - sorted[index - 1] > 1 ? [null, page] : [page]));
 });
 
+/** Page sizes: four numbers, so no search box. */
+const sizes = [10, 25, 50, 100].map((size) => ({ value: size, label: String(size) }));
+
 const button = 'inline-flex size-control-sm items-center justify-center rounded-control text-[13px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-40';
 </script>
 
 <template>
     <nav class="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3 text-[13px] text-muted" :aria-label="t('Pagination')">
-        <label class="flex items-center gap-2">
-            <span>{{ t('Show') }}</span>
-            <select :value="meta.per_page" class="h-control-sm rounded-control border border-gray-200 bg-card px-2 text-[13px] text-ink shadow-theme-xs dark:border-gray-800" @change="emit('perPage', Number(($event.target as HTMLSelectElement).value))">
-                <option v-for="size in [10, 25, 50, 100]" :key="size" :value="size">{{ size }}</option>
-            </select>
-            <span>{{ t('per page') }}</span>
-        </label>
+        <div class="flex items-center gap-2">
+            <span aria-hidden="true">{{ t('Show') }}</span>
+            <SelectBox
+                class="w-[4.5rem]"
+                size="compact"
+                trigger-class="tabular"
+                :searchable="false"
+                :options="sizes"
+                :model-value="meta.per_page"
+                :aria-label="`${t('Show')} ${t('per page')}`"
+                @update:model-value="(size) => size !== null && size !== undefined && emit('perPage', Number(size))"
+            />
+            <span aria-hidden="true">{{ t('per page') }}</span>
+        </div>
         <div class="flex items-center gap-1">
             <p class="tabular me-3">{{ t(':from to :to of :total', { from: meta.from ?? 0, to: meta.to ?? 0, total: meta.total }) }}</p>
             <button type="button" :class="[button, 'text-gray-500 hover:bg-gray-100 dark:hover:bg-white/5']" :disabled="meta.current_page <= 1" :aria-label="t('Previous page')" @click="emit('page', meta.current_page - 1)">

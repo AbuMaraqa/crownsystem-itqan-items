@@ -2,6 +2,7 @@
 import type { InertiaForm } from '@inertiajs/vue3';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
+import SelectBox from '@/Components/form/SelectBox.vue';
 import SelectInput from '@/Components/form/SelectInput.vue';
 import TextInput from '@/Components/form/TextInput.vue';
 import Card from '@/Components/ui/Card.vue';
@@ -9,7 +10,7 @@ import { can, t } from '@/lib/i18n';
 import { PlusSmall, Trash2 } from '@/lib/icons';
 import { route } from '@/lib/route';
 
-import { cellInput, iconButton, numberInput } from '../../parts/items-grid/classes';
+import { cellSelect, iconButton, numberInput } from '../../parts/items-grid/classes';
 import { getJson, warehouseContext } from '../parts/api';
 import DocumentAlert from '../parts/DocumentAlert.vue';
 import { keyedSync } from '../parts/keyedSync';
@@ -490,17 +491,29 @@ const sum = (lines: TransferLine[], pick: (line: TransferLine) => number): numbe
                         <div v-else class="text-center font-semibold tabular-nums" dir="ltr">{{ qty(line.quantity) }}</div>
                     </td>
                     <td class="px-2 py-1">
-                        <select v-if="!readonly" v-model="line.from_location_id" :class="[cellInput, 'w-36']">
-                            <option :value="null">{{ t('Auto (primary first)') }}</option>
-                            <option v-for="location in fromContext.locations" :key="location.value" :value="location.value">{{ location.label }}</option>
-                        </select>
+                        <SelectBox
+                            v-if="!readonly"
+                            v-model="line.from_location_id"
+                            class="w-36"
+                            size="compact"
+                            :trigger-class="cellSelect"
+                            :options="fromContext.locations"
+                            :placeholder="t('Auto (primary first)')"
+                            :aria-label="t('From Location')"
+                        />
                         <bdi v-else class="font-mono text-xs" dir="ltr">{{ line.from_code ?? '—' }}</bdi>
                     </td>
                     <td class="px-2 py-1">
-                        <select v-if="!readonly" v-model="line.to_location_id" :class="[cellInput, 'w-36']">
-                            <option :value="null">{{ t('Primary location') }}</option>
-                            <option v-for="location in toContext.locations" :key="location.value" :value="location.value">{{ location.label }}</option>
-                        </select>
+                        <SelectBox
+                            v-if="!readonly"
+                            v-model="line.to_location_id"
+                            class="w-36"
+                            size="compact"
+                            :trigger-class="cellSelect"
+                            :options="toContext.locations"
+                            :placeholder="t('Primary location')"
+                            :aria-label="t('To Location')"
+                        />
                         <bdi v-else class="font-mono text-xs" dir="ltr">{{ line.to_code ?? '—' }}</bdi>
                     </td>
                     <td v-if="showLineCost" class="px-2 text-end tabular-nums" dir="ltr">{{ qtyOrDash(line.total_cost, 2) }}</td>

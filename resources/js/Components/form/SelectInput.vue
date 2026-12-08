@@ -1,8 +1,13 @@
 <script setup lang="ts">
+/**
+ * A form's select: `SelectBox` (searchable, see there) with its label, error and hint.
+ *
+ *   <SelectInput v-model="form.unit_id" :label="t('Unit')" :options="units" :placeholder="t('None')" :error="form.errors.unit_id" />
+ */
 import { useId } from 'vue';
 
-import { controlClasses } from './controlClasses';
 import Field from './Field.vue';
+import SelectBox from './SelectBox.vue';
 
 export interface Option {
     value: string | number;
@@ -24,6 +29,8 @@ defineProps<{
     /** Text of the empty choice. Without it a value must be chosen. */
     placeholder?: string;
     disabled?: boolean;
+    /** Also search the option value (a code). */
+    matchValue?: boolean;
 }>();
 
 const model = defineModel<string | number | null>();
@@ -32,15 +39,6 @@ const id = useId();
 
 <template>
     <Field :id="id" :label="label" :error="error" :hint="hint" :required="required">
-        <select
-            :id="id"
-            v-model="model"
-            :disabled="disabled"
-            :aria-invalid="!!error"
-            :class="[controlClasses, 'h-control pe-8']"
-        >
-            <option v-if="placeholder !== undefined" :value="null">{{ placeholder }}</option>
-            <option v-for="option in options" :key="option.value" :value="option.value">{{ option.label }}</option>
-        </select>
+        <SelectBox :id="id" v-model="model" :options="options" :placeholder="placeholder" :disabled="disabled" :invalid="!!error" :match-value="matchValue" />
     </Field>
 </template>

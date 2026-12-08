@@ -17,3 +17,6 @@ export const pieceInputMissing = 'border-error-300 bg-error-50 ring-1 ring-error
 
 export const iconButton =
     'inline-flex size-8 items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 focus-visible:shadow-focus-ring outline-none dark:hover:bg-white/5 dark:hover:text-gray-200';
+
+/** A select in a grid row (SelectBox `size="compact"`): as tall and round as the cells beside it. */
+export const cellSelect = 'h-9 rounded-lg';

@@ -2,6 +2,7 @@
 import type { InertiaForm } from '@inertiajs/vue3';
 import { computed, onMounted, ref, watch } from 'vue';
 
+import SelectBox from '@/Components/form/SelectBox.vue';
 import SelectInput from '@/Components/form/SelectInput.vue';
 import TextInput from '@/Components/form/TextInput.vue';
 import Button from '@/Components/ui/Button.vue';
@@ -11,7 +12,7 @@ import { can, t } from '@/lib/i18n';
 import { Info, List, PlusSmall, Trash2 } from '@/lib/icons';
 import { route } from '@/lib/route';
 
-import { cellInput, iconButton, numberInput } from '../../parts/items-grid/classes';
+import { cellSelect, iconButton, numberInput } from '../../parts/items-grid/classes';
 import { getJson } from '../parts/api';
 import DocumentAlert from '../parts/DocumentAlert.vue';
 import LinesTable from '../parts/LinesTable.vue';
@@ -419,10 +420,16 @@ const kgInput = [numberInput, 'w-24 text-center'];
 
                 <template #cells="{ line, index }">
                     <td class="px-2 py-1">
-                        <select v-if="!readonly" v-model="line.location_id" :class="[cellInput, 'w-36']">
-                            <option :value="null">{{ isCount ? t('Whole warehouse') : t('Primary location') }}</option>
-                            <option v-for="location in context.locations" :key="location.value" :value="location.value">{{ location.label }}</option>
-                        </select>
+                        <SelectBox
+                            v-if="!readonly"
+                            v-model="line.location_id"
+                            class="w-36"
+                            size="compact"
+                            :trigger-class="cellSelect"
+                            :options="context.locations"
+                            :placeholder="isCount ? t('Whole warehouse') : t('Primary location')"
+                            :aria-label="t('Location')"
+                        />
                         <bdi v-else class="font-mono text-xs" dir="ltr">{{ line.location_code ?? '—' }}</bdi>
                     </td>
                     <td v-if="!isOpening" class="px-2 text-end text-gray-600 tabular-nums dark:text-gray-300" dir="ltr">{{ qty(system(line)) }}</td>

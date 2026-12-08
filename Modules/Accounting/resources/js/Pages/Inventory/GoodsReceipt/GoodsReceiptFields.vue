@@ -2,6 +2,7 @@
 import { router, type InertiaForm } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
 
+import SelectBox from '@/Components/form/SelectBox.vue';
 import SelectInput from '@/Components/form/SelectInput.vue';
 import TextInput from '@/Components/form/TextInput.vue';
 import Button from '@/Components/ui/Button.vue';
@@ -10,7 +11,7 @@ import { t } from '@/lib/i18n';
 import { CircleCheck, ExternalLink, X } from '@/lib/icons';
 import { route } from '@/lib/route';
 
-import { cellInput, numberInput } from '../../parts/items-grid/classes';
+import { cellSelect, numberInput } from '../../parts/items-grid/classes';
 import { postJson, warehouseContext } from '../parts/api';
 import DocumentAlert from '../parts/DocumentAlert.vue';
 import LinesTable from '../parts/LinesTable.vue';
@@ -231,10 +232,16 @@ const columns = computed(() => (props.canSeeCost ? 7 : 6));
                     </td>
                     <td class="px-2 text-end text-gray-600 tabular-nums dark:text-gray-300" dir="ltr">{{ qty(num(line.quantity) * line.weight_per_unit, 2) }}</td>
                     <td class="px-2 py-1">
-                        <select v-if="!readonly" v-model="line.location_id" :class="[cellInput, 'w-36']">
-                            <option :value="null">{{ t('No location') }}</option>
-                            <option v-for="location in context.locations" :key="location.value" :value="location.value">{{ location.label }}</option>
-                        </select>
+                        <SelectBox
+                            v-if="!readonly"
+                            v-model="line.location_id"
+                            class="w-36"
+                            size="compact"
+                            :trigger-class="cellSelect"
+                            :options="context.locations"
+                            :placeholder="t('No location')"
+                            :aria-label="t('Location')"
+                        />
                         <bdi v-else class="font-mono text-xs" dir="ltr">{{ line.location_code ?? '—' }}</bdi>
                     </td>
                     <td v-if="canSeeCost" class="px-2 text-end text-gray-600 tabular-nums dark:text-gray-300" dir="ltr">{{ qty(line.unit_cost) }}</td>
