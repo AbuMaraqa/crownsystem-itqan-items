@@ -14,18 +14,16 @@ class RegisterRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'name'      => 'required|string|max:255',
-            'email'     => 'required|email|max:255',
-            'password'  => 'required|string|max:255',
-            'phone'     => 'required|string|max:255',
+            'name' => 'required|string|max:255',
+            'email' => 'required|email|max:255',
+            'password' => 'required|string|max:255',
+            'phone' => 'required|string|max:255',
 
-            'fcm_token'   => 'sometimes|string',
+            'fcm_token' => 'sometimes|string',
             'device_name' => 'sometimes|string|max:255',
 
-            'role'          => ['string', Rule::in([
-                UserRole::STUDENT->value,
-                UserRole::COMPANY_SUPERVISOR->value,
-            ])],
+            // التسجيل العام ينشئ زبوناً فقط؛ اي دور آخر يمنحه مستخدم مخوَّل من لوحة التحكم.
+            'role' => ['sometimes', 'string', Rule::in([UserRole::CUSTOMER->value])],
         ];
     }
 

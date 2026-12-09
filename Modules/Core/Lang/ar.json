@@ -553,5 +553,7 @@
     "Good evening, :name": "مساء الخير، :name",
     "Everything you need today, in one place.": "كل ما تحتاج إليه اليوم في مكان واحد.",
     "Open the calendar": "فتح التقويم",
-    "Deliveries, due dates, cheques and production, by day.": "التسليمات والاستحقاقات والشيكات والإنتاج، يومًا بيوم."
+    "Deliveries, due dates, cheques and production, by day.": "التسليمات والاستحقاقات والشيكات والإنتاج، يومًا بيوم.",
+    "You cannot change your own roles.": "لا يمكنك تغيير أدوارك بنفسك.",
+    "This user cannot be deleted: they appear in journal entries, documents or branches, and that history must stay intact.": "لا يمكن حذف هذا المستخدم لأنه مرتبط بقيود أو مستندات أو فروع، ويجب أن يبقى هذا السجل كاملاً."
 }

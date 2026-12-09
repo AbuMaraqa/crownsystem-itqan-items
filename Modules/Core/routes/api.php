@@ -4,11 +4,11 @@ use Illuminate\Support\Facades\Route;
 use Modules\Core\Http\Controllers\Api\V1\ActivityLogController;
 use Modules\Core\Http\Controllers\Api\V1\Auth\LoginController;
 use Modules\Core\Http\Controllers\Api\V1\Auth\RegisterController;
+use Modules\Core\Http\Controllers\Api\V1\ConfigController;
 use Modules\Core\Http\Controllers\Api\V1\CurrencyController;
 use Modules\Core\Http\Controllers\Api\V1\NotificationController;
 use Modules\Core\Http\Controllers\Api\V1\SyncController;
 use Modules\Core\Http\Controllers\Api\V1\UserController;
-use Modules\Core\Http\Controllers\Api\V1\ConfigController;
 
 Route::prefix('v1')->as('api.v1.')->group(function () {
 
@@ -31,7 +31,7 @@ Route::prefix('v1')->as('api.v1.')->group(function () {
             Route::get('/', 'index')->name('index')->can('User View List');
             Route::get('/{user}', 'show')->name('show');
             Route::patch('/{user}', 'update')->name('update');
-            Route::delete('/{user}', 'destroy')->name('delete');
+            Route::delete('/{user}', 'destroy')->name('delete')->can('User Delete');
         });
 
         Route::controller(ActivityLogController::class)->prefix('activity-logs')->as('activity-logs.')->can('Roles And Permissions View List')->group(function () {

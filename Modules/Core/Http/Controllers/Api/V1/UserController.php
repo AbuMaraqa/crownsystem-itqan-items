@@ -3,11 +3,12 @@
 namespace Modules\Core\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
-use Illuminate\Http\Request;
+use DomainException;
+use Illuminate\Http\JsonResponse;
 use Modules\Core\Entities\User;
 use Modules\Core\Http\Controllers\Api\V1\Auth\LoginController;
-use Modules\Core\Http\Requests\UserRequest;
 use Modules\Core\Http\Requests\UserRequestUpdate;
+use Modules\Core\Services\UserService;
 use Modules\Core\Traits\ApiResponse;
 use Modules\Core\Transformers\V1\UserResource;
 use Spatie\QueryBuilder\QueryBuilder;
@@ -23,39 +24,50 @@ class UserController extends Controller
      *     description="Retrieve a list of all users",
      *     tags={"Users"},
      *     security={{"sanctum": {}}},
+     *
      *     @OA\Parameter(
      *         name="fields",
      *         in="query",
      *         required=false,
      *         description="Comma separated list of fields to be returned",
+     *
      *         @OA\Schema(type="string", example="id,name,email")
      *     ),
+     *
      *     @OA\Parameter(
      *         name="per_page",
      *         in="query",
      *         required=false,
      *         description="Number of items per page",
+     *
      *         @OA\Schema(type="integer", example=10)
      *     ),
+     *
      *     @OA\Parameter(
      *         name="page",
      *         in="query",
      *         required=false,
      *         description="Page number",
+     *
      *         @OA\Schema(type="integer", example=1)
      *     ),
+     *
      *     @OA\Response(
      *         response=200,
      *         description="Users retrieved successfully",
+     *
      *         @OA\JsonContent(
      *             type="object",
+     *
      *             @OA\Property(property="status", type="boolean", example=true),
      *             @OA\Property(property="message", type="string", example="Users retrieved successfully"),
      *             @OA\Property(
      *                 property="data",
      *                 type="array",
+     *
      *                 @OA\Items(
      *                     type="object",
+     *
      *                     @OA\Property(property="id", type="integer", example=1),
      *                     @OA\Property(property="name", type="string", example="Anas"),
      *                     @OA\Property(property="email", type="string", example="anas@example.com")
@@ -63,6 +75,7 @@ class UserController extends Controller
      *             )
      *         )
      *     ),
+     *
      *     @OA\Response(response=401, description="Unauthenticated")
      * )
      */
@@ -94,25 +107,32 @@ class UserController extends Controller
      *     description="Retrieve details of a specific user by ID",
      *     tags={"Users"},
      *     security={{"sanctum": {}}},
+     *
      *     @OA\Parameter(
      *         name="user",
      *         in="path",
      *         required=true,
      *         description="User ID",
+     *
      *         @OA\Schema(type="integer", example=1)
      *     ),
+     *
      *     @OA\Parameter(
      *          name="fields",
      *          in="path",
      *          required=false,
      *          description="Comma separated list of fields to be returned",
+     *
      *          @OA\Schema(type="string", example="id,name,email")
      *      ),
+     *
      *     @OA\Response(
      *         response=200,
      *         description="User retrieved successfully",
+     *
      *         @OA\JsonContent(
      *             type="object",
+     *
      *             @OA\Property(property="status", type="boolean", example=true),
      *             @OA\Property(property="message", type="string", example="User retrieved successfully"),
      *             @OA\Property(
@@ -124,6 +144,7 @@ class UserController extends Controller
      *             )
      *         )
      *     ),
+     *
      *     @OA\Response(response=401, description="Unauthenticated"),
      *     @OA\Response(response=404, description="User not found")
      * )
@@ -143,12 +164,11 @@ class UserController extends Controller
             __('User retrieved successfully')
         );
     }
+
     /**
      * Store a newly created resource in storage.
      */
-    public function store(LoginController $request) {
-
-    }
+    public function store(LoginController $request) {}
 
     /**
      * @OA\Put(
@@ -157,27 +177,35 @@ class UserController extends Controller
      *     description="Update the details of a specific user by ID",
      *     tags={"Users"},
      *     security={{"sanctum": {}}},
+     *
      *     @OA\Parameter(
      *         name="user",
      *         in="path",
      *         required=true,
      *         description="User ID",
+     *
      *         @OA\Schema(type="integer", example=1)
      *     ),
+     *
      *     @OA\RequestBody(
      *         required=true,
+     *
      *         @OA\JsonContent(
      *             required={"name","email"},
+     *
      *             @OA\Property(property="name", type="string", example="Anas"),
      *             @OA\Property(property="email", type="string", format="email", example="anas@example.com"),
      *             @OA\Property(property="phone", type="string", example="+970599123456")
      *         )
      *     ),
+     *
      *     @OA\Response(
      *         response=200,
      *         description="User updated successfully",
+     *
      *         @OA\JsonContent(
      *             type="object",
+     *
      *             @OA\Property(property="status", type="boolean", example=true),
      *             @OA\Property(property="message", type="string", example="User updated successfully"),
      *             @OA\Property(
@@ -190,6 +218,7 @@ class UserController extends Controller
      *             )
      *         )
      *     ),
+     *
      *     @OA\Response(response=400, description="Validation error"),
      *     @OA\Response(response=401, description="Unauthenticated"),
      *     @OA\Response(response=404, description="User not found")
@@ -217,6 +246,7 @@ class UserController extends Controller
             __('User updated successfully')
         );
     }
+
     /**
      * Remove the specified resource from storage.
      *
@@ -226,30 +256,45 @@ class UserController extends Controller
      *     description="Delete a specific user by ID",
      *     tags={"Users"},
      *     security={{"sanctum": {}}},
+     *
      *     @OA\Parameter(
      *         name="user",
      *         in="path",
      *         required=true,
      *         description="User ID",
+     *
      *         @OA\Schema(type="integer", example=1)
      *     ),
+     *
      *     @OA\Response(
      *         response=200,
      *         description="User deleted successfully",
+     *
      *         @OA\JsonContent(
      *             type="object",
+     *
      *             @OA\Property(property="status", type="boolean", example=true),
      *             @OA\Property(property="message", type="string", example="User deleted successfully"),
      *         )
      *     ),
+     *
      *     @OA\Response(response=401, description="Unauthenticated"),
      *     @OA\Response(response=404, description="User not found")
      * )
      */
-    public function destroy($id) {
-        $user = User::findOrFail($id);
-        $this->authorizeUserAccess($user, 'User Delete');
-        $user->delete();
+    public function destroy(int $user, UserService $users): JsonResponse
+    {
+        $model = User::query()->findOrFail($user);
+        $actor = request()->user();
+
+        // الحذف بالصلاحية وبقواعد شاشة المستخدمين نفسها: لا حذف للنفس ولا لمن له اثر في الدفاتر.
+        abort_unless($actor->can('User Delete') && $users->canManage($actor, $model), 403);
+
+        try {
+            $users->delete($model, $actor);
+        } catch (DomainException $exception) {
+            return response()->json(['status' => false, 'message' => $exception->getMessage()], 422);
+        }
 
         return $this->successResponse(
             null,
