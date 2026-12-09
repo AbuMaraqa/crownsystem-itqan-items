@@ -40,7 +40,7 @@ const newLine = (): JournalLineRow => ({
     account_id: null,
     branch_id: null,
     currency_id: props.defaultCurrencyId,
-    exchange_rate: 1,
+    exchange_rate: '',
     debit: 0,
     credit: 0,
     description: '',
@@ -52,6 +52,9 @@ const number = (value: number | string | null | undefined): number => {
     return Number.isFinite(parsed) ? parsed : 0;
 };
 
+// A base-currency line always has rate 1; a foreign line left empty takes the rate of the entry date (server side).
+const isBase = (line: JournalLineRow): boolean => Number(line.currency_id) === Number(props.defaultCurrencyId);
+
 const round4 = (value: number): number => Math.round(value * 10000) / 10000;
 
 // The base-currency totals the server checks: each line is rounded after the exchange rate, as on save.
@@ -60,7 +63,7 @@ const totals = computed(() => {
     let credit = 0;
 
     for (const line of props.form.lines) {
-        const rate = number(line.exchange_rate) || 1;
+        const rate = isBase(line) ? 1 : number(line.exchange_rate) || 1;
         debit += round4(number(line.debit) * rate);
         credit += round4(number(line.credit) * rate);
     }
@@ -110,7 +113,8 @@ const format = (value: number): string => value.toLocaleString('en', { maximumFr
                         <MultiSelect v-model="item.account_id" single class="md:col-span-2" :label="t('Account')" required :options="accounts" :error="error('account_id')" />
                         <MultiSelect v-model="item.branch_id" single :label="t('Branch')" :options="branches" :error="error('branch_id')" />
                         <SelectInput v-model="item.currency_id" :label="t('Currency')" required :options="currencies" :error="error('currency_id')" />
-                        <TextInput v-model="item.exchange_rate" type="number" step="any" min="0" :label="t('Exchange Rate')" required dir="ltr" :error="error('exchange_rate')" />
+                        <TextInput v-if="isBase(item)" model-value="1" :label="t('Exchange Rate')" dir="ltr" disabled />
+                        <TextInput v-else v-model="item.exchange_rate" type="number" step="any" min="0" :label="t('Exchange Rate')" :placeholder="t('Rate of the entry date')" dir="ltr" :error="error('exchange_rate')" />
                         <TextInput v-model="item.debit" type="number" step="any" min="0" :label="t('Debit')" dir="ltr" :error="error('debit')" />
                         <TextInput v-model="item.credit" type="number" step="any" min="0" :label="t('Credit')" dir="ltr" :error="error('credit')" />
                         <TextInput v-model="item.description" class="md:col-span-5" :label="t('Description')" :error="error('description')" />

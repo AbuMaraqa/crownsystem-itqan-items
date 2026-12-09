@@ -20,7 +20,8 @@ class JournalEntryRequest extends FormRequest
     }
 
     /**
-     * سعر الصرف الفارغ = 1، والمدين او الدائن الفارغ = 0 (كما في نموذج Filament السابق).
+     * المدين او الدائن الفارغ = 0. سعر الصرف الفارغ يبقى فارغاً: الخدمة تضع 1 لسطر العملة
+     * الاساسية وسعر تاريخ القيد لسطر العملة الاجنبية (JournalEntryService::normalizeLine).
      */
     protected function prepareForValidation(): void
     {
@@ -33,7 +34,7 @@ class JournalEntryRequest extends FormRequest
         $this->merge([
             'lines' => array_map(fn ($line) => is_array($line) ? [
                 ...$line,
-                'exchange_rate' => filled($line['exchange_rate'] ?? null) ? $line['exchange_rate'] : 1,
+                'exchange_rate' => filled($line['exchange_rate'] ?? null) ? $line['exchange_rate'] : null,
                 'debit' => filled($line['debit'] ?? null) ? $line['debit'] : 0,
                 'credit' => filled($line['credit'] ?? null) ? $line['credit'] : 0,
             ] : $line, $lines),
@@ -53,7 +54,7 @@ class JournalEntryRequest extends FormRequest
             'lines.*.account_id' => ['required', 'integer', Rule::exists((new Account)->getTable(), 'id')],
             'lines.*.branch_id' => ['nullable', 'integer', Rule::exists((new Branch)->getTable(), 'id')],
             'lines.*.currency_id' => ['required', 'integer', Rule::exists((new Currency)->getTable(), 'id')],
-            'lines.*.exchange_rate' => ['required', 'numeric', 'min:0.00000001'],
+            'lines.*.exchange_rate' => ['nullable', 'numeric', 'min:0.00000001'],
             'lines.*.debit' => ['nullable', 'numeric', 'min:0'],
             'lines.*.credit' => ['nullable', 'numeric', 'min:0'],
             'lines.*.description' => ['nullable', 'string'],

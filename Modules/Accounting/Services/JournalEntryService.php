@@ -3,7 +3,6 @@
 namespace Modules\Accounting\Services;
 
 use DomainException;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Entities\Account;
 use Modules\Accounting\Entities\AccountBalance;
@@ -42,14 +41,18 @@ class JournalEntryService
         });
     }
 
-
+    /**
+     * يقفل صف القيد ويعيد فحص حالته داخل المعاملة: نسخة قديمة من المسودة لا تعدّل قيداً رُحِّل للتو.
+     */
     public function updateDraft(JournalEntry $entry, array $data, array $lines): JournalEntry
     {
-        if ($entry->status !== JournalEntryStatus::DRAFT) {
-            throw new DomainException(__('Only draft journal entries can be updated.'));
-        }
-
         return DB::transaction(function () use ($entry, $data, $lines) {
+            $entry = JournalEntry::query()->lockForUpdate()->findOrFail($entry->getKey());
+
+            if ($entry->status !== JournalEntryStatus::DRAFT) {
+                throw new DomainException(__('Only draft journal entries can be updated.'));
+            }
+
             $period = $this->resolveOpenPeriod($data['entry_date']);
 
             $entry->update([
@@ -74,7 +77,7 @@ class JournalEntryService
     {
         return DB::transaction(function () use ($entry) {
             $entry = JournalEntry::query()
-                ->with(['accountingPeriod.fiscalYear', 'lines.account'])
+                ->with(['lines.account'])
                 ->lockForUpdate()
                 ->findOrFail($entry->getKey());
 
@@ -82,7 +85,11 @@ class JournalEntryService
                 throw new DomainException(__('Only draft journal entries can be posted.'));
             }
 
-            if ($entry->accountingPeriod->isClosed() || $entry->accountingPeriod->fiscalYear?->status === AccountingPeriodStatus::CLOSED) {
+            // صف الفترة مقفول حتى نهاية الترحيل، و closePeriod يقفله ايضاً: لا يُقفل الشهر في منتصف ترحيل.
+            $period = AccountingPeriod::query()->with('fiscalYear')->lockForUpdate()->findOrFail($entry->accounting_period_id);
+            $entry->setRelation('accountingPeriod', $period);
+
+            if ($period->isClosed() || $period->fiscalYear?->status === AccountingPeriodStatus::CLOSED) {
                 throw new DomainException(__('Cannot post to a closed accounting period.'));
             }
 
@@ -95,7 +102,7 @@ class JournalEntryService
                 'posted_by' => auth()->id(),
             ]);
 
-            $entry->lines()->with('account')->get()->each(fn($line) => $this->applyLineToBalance($entry, $line));
+            $entry->lines()->with('account')->get()->each(fn ($line) => $this->applyLineToBalance($entry, $line));
 
             return $entry->refresh()->load(['lines.account.translations', 'lines.branch', 'lines.currency']);
         });
@@ -105,9 +112,9 @@ class JournalEntryService
      * الالغاء بقيد عكسي لا بالحذف. القيد العكسي يحمل تاريخ القيد الاصلي ان كانت فترته
      * مفتوحة (فتبقى تقارير تلك الفترة صحيحة)، والا تاريخ اليوم (كما في ERPNext).
      */
-    public function void(JournalEntry $entry, ?string $description = null, ?string $reversalDate = null): JournalEntry
+    public function void(JournalEntry $entry, ?string $description = null, ?string $reversalDate = null, ?string $reason = null): JournalEntry
     {
-        return DB::transaction(function () use ($entry, $description, $reversalDate) {
+        return DB::transaction(function () use ($entry, $description, $reversalDate, $reason) {
             $entry = JournalEntry::query()
                 ->with(['lines', 'accountingPeriod'])
                 ->withCount('reversals')
@@ -129,11 +136,11 @@ class JournalEntryService
             $reversal = $this->createDraft([
                 'entry_date' => $reversalDate ?: $this->reversalDate($entry),
                 'reference_no' => $entry->entry_number,
-                'description' => $description ?: __('Reversal for') . ' ' . $entry->entry_number,
+                'description' => $description ?: __('Reversal for').' '.$entry->entry_number,
                 'source_module' => 'Accounting',
                 'source_type' => 'Reversal',
                 'reversal_of_entry_id' => $entry->id,
-            ], $entry->lines->map(fn($line) => [
+            ], $entry->lines->map(fn ($line) => [
                 'account_id' => $line->account_id,
                 'branch_id' => $line->branch_id,
                 'currency_id' => $line->currency_id,
@@ -143,13 +150,19 @@ class JournalEntryService
                 // المبلغ بالعملة الاساسية يُنقل كما هو (لا يُعاد حسابه) ليعكس القيد الاصلي تماماً.
                 'debit_base' => $line->credit_base,
                 'credit_base' => $line->debit_base,
-                'description' => $description ?: __('Reversal for') . ' ' . $entry->entry_number,
+                'description' => $description ?: __('Reversal for').' '.$entry->entry_number,
             ])->toArray());
 
             $reversal->update(['reversal_of_entry_id' => $entry->id]);
             $this->post($reversal);
 
-            $entry->update(['status' => JournalEntryStatus::VOIDED->value()]);
+            // من ألغى ومتى ولماذا يبقى على القيد نفسه (مسار التدقيق).
+            $entry->update([
+                'status' => JournalEntryStatus::VOIDED->value(),
+                'voided_by' => auth()->id(),
+                'voided_at' => now(),
+                'void_reason' => filled($reason) ? $reason : $description,
+            ]);
 
             return $entry->refresh();
         });
@@ -158,13 +171,13 @@ class JournalEntryService
     /**
      * الالغاء من شاشة القيود: للقيد اليدوي فقط. قيد المستند يُلغى من مستنده (canBeVoided).
      */
-    public function voidManual(JournalEntry $entry): JournalEntry
+    public function voidManual(JournalEntry $entry, ?string $reason = null): JournalEntry
     {
         if (! $entry->isManual()) {
             throw new DomainException(__('This journal entry belongs to a document. Cancel the document instead.'));
         }
 
-        return $this->void($entry);
+        return $this->void($entry, null, null, $reason);
     }
 
     /**
@@ -234,7 +247,8 @@ class JournalEntryService
     {
         $entry->lines()->delete();
 
-        $lines = $this->absorbBaseRoundingDifference(array_map(fn (array $line) => $this->normalizeLine($line), $lines));
+        $entryDate = $entry->entry_date->toDateString();
+        $lines = $this->absorbBaseRoundingDifference(array_map(fn (array $line) => $this->normalizeLine($line, $entryDate), $lines));
 
         foreach ($lines as $line) {
             $entry->lines()->create($line);
@@ -245,11 +259,31 @@ class JournalEntryService
         $this->assertLinesArePostable($entry);
     }
 
-    private function normalizeLine(array $line): array
+    /**
+     * سعر صرف السطر بعملته (IAS 21): سطر العملة الاساسية سعره 1 دائماً، وسطر العملة الاجنبية بلا سعر
+     * يأخذ سعر تاريخ القيد، والسعر المكتوب يدوياً لسطر اجنبي يبقى. السطر الذي يحمل مبلغه بالعملة
+     * الاساسية صراحةً (قيد العكس، فرق العملة) يُنقل كما هو.
+     */
+    private function normalizeLine(array $line, string $entryDate): array
     {
-        $exchangeRate = $this->decimalValue($line['exchange_rate'] ?? 1, 1, 8);
+        $currencyId = (int) $line['currency_id'];
+        $explicitBase = filled($line['debit_base'] ?? null) || filled($line['credit_base'] ?? null);
+        $rates = app(CurrencyExchangeRateService::class);
+
+        if (! $explicitBase && $currencyId === (int) $rates->baseCurrencyId()) {
+            $line['exchange_rate'] = 1;
+        } elseif (blank($line['exchange_rate'] ?? null)) {
+            $line['exchange_rate'] = $rates->rateFor($currencyId, $entryDate)
+                ?? throw new DomainException(__('Exchange rate is missing for the line currency on the entry date.'));
+        }
+
+        $exchangeRate = $this->decimalValue($line['exchange_rate'], 1, 8);
         $debit = $this->decimalValue($line['debit'] ?? 0);
         $credit = $this->decimalValue($line['credit'] ?? 0);
+
+        if ($debit < 0 || $credit < 0 || $exchangeRate <= 0) {
+            throw new DomainException(__('Journal line amounts and exchange rates cannot be negative.'));
+        }
         $debitBase = $this->decimalValue($line['debit_base'] ?? null, round($debit * $exchangeRate, 4));
         $creditBase = $this->decimalValue($line['credit_base'] ?? null, round($credit * $exchangeRate, 4));
 
@@ -291,10 +325,19 @@ class JournalEntryService
             return $lines;
         }
 
-        $largest = 0;
+        // الفرق على اكبر سطر ليس لطرف (زبون/مورد او حساب رقابي)، فيبقى رصيد الطرف مطابقاً لمستنده؛
+        // وعلى اكبر سطر مطلقاً ان كانت السطور كلها لاطراف.
+        $partyAccounts = Account::query()
+            ->whereKey(array_column($lines, 'account_id'))
+            ->where(fn ($query) => $query->whereNotNull('user_id')->orWhere('is_control', true))
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+        $candidates = array_keys(array_filter($lines, fn (array $line) => ! in_array($line['account_id'], $partyAccounts, true))) ?: array_keys($lines);
+        $largest = $candidates[0];
 
-        foreach ($lines as $index => $line) {
-            if (max($line['debit'], $line['credit']) > max($lines[$largest]['debit'], $lines[$largest]['credit'])) {
+        foreach ($candidates as $index) {
+            if (max($lines[$index]['debit'], $lines[$index]['credit']) > max($lines[$largest]['debit'], $lines[$largest]['credit'])) {
                 $largest = $index;
             }
         }
@@ -344,6 +387,12 @@ class JournalEntryService
 
             if (! $line->account?->is_postable) {
                 throw new DomainException(__('Journal lines can only use postable accounts.'));
+            }
+
+            // الحساب الرقابي بلا طرف (مخزون، شيكات، ذمم عامة) رصيده من المستندات وحدها فلا يقبل قيداً يدوياً.
+            // حساب الطرف نفسه (user_id) يقبله بقرار المالك: ارصدة افتتاحية، شطب، تسوية، تحويل بين طرفين.
+            if ($line->account->is_control && $line->account->user_id === null && $entry->isManual()) {
+                throw new DomainException(__('A manual journal entry cannot use the control account :account. Use the matching document or the party\'s own account instead.', ['account' => trim($line->account->code.' - '.$line->account->name, ' -')]));
             }
 
             // قيد العكس وقيد اقفال السنة ينقلان ارصدة قائمة فعلاً، فيُسمح لهما بالحساب الموقوف.

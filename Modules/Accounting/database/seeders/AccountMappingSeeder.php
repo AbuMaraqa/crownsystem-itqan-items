@@ -38,16 +38,22 @@ class AccountMappingSeeder extends Seeder
         foreach ($mappings as $mapping) {
             $account = Account::query()->where('code', $mapping['account_code'])->first();
 
-            AccountMapping::updateOrCreate(
-                [
+            // الربط الموجود لا يُستبدل: المستخدم ربما غيّره من «ربط الحسابات». يُكمَّل الفارغ فقط.
+            $existing = AccountMapping::query()
+                ->where('source_module', $mapping['source_module'])
+                ->where('source_key', $mapping['source_key'])
+                ->first();
+
+            if (! $existing) {
+                AccountMapping::query()->create([
                     'source_module' => $mapping['source_module'],
                     'source_key' => $mapping['source_key'],
-                ],
-                [
                     'account_id' => $account?->id,
                     'created_by' => null,
-                ]
-            );
+                ]);
+            } elseif (! $existing->account_id && $account) {
+                $existing->update(['account_id' => $account->id]);
+            }
         }
     }
 }

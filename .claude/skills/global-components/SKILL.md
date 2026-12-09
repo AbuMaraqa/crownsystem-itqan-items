@@ -77,6 +77,12 @@ Display format `d/m/Y` (datetime `d/m/Y H:i`). Store as `date`/`datetime` casts.
   - **Price-group kg rows in stock adjustments (opening / count / adjustment) and stock transfers**: a flat row in `accounting_stock_adjustment_items` / `accounting_stock_transfer_items` with `category_finish_id` set and `product_id` null; `quantity` = `weight` = kg (signed in an adjustment), `unit_cost` per kg, `total_cost` = value, no locations. It moves the group's own ledger key (`StockKey::from($item)->attributes()`); its colours stay product rows (pieces, 0 value). Lines are grouped for the screen by `InventoryLines::byPriceGroup()` (the kg row joins `group-{id}` with `group_row: true`); group kg levels for a warehouse: `InventoryLines::warehouseContext($warehouseId, $productIds, $groupIds)['group_levels']` (`StockLevelService::groupLevels`; `value` is null without `Stock Value View`), group ids of lines: `InventoryLines::groupIds($lines)`. Document weight: kg rows + other rows, a colour row's calculated weight left out only when the document carries its group's kg row: `PostsInventoryJournal::documentWeight()` / `documentWeightOfLines()`. Colour pieces of many products in one query: `StockLedgerService::groupPieces($ids)` (product => group). A transfer of colours whose group has kg in the source warehouse must carry the kg row (checked on save and again on posting); prefill it with the calculated weight from `StockTransferService::groupLine()` (endpoint `transfers.line?category_finish_id=&pieces[]=`).
 - Link from a stock movement to its document: `StockMovement::sourceUrl()`.
 
+## 6b. Ledger accounts that rules depend on
+
+- Cash or bank account (`accounting_accounts.cash_kind`: 1 cash, 2 bank, enum `CashAccountKind`): `Modules\Accounting\Support\CashAccounts` — `isCashOrBank()`, `voucherAccountId()` (a cheque voucher posts to the mapped cheques account), `assertNoOpenCheque()`. Select lists: `SelectOptions::cashAccounts(?CashAccountKind)`.
+- Control account (`is_control`: receivables, payables, inventory, GRNI, cheques — no manual journal entries): set from the account mappings by `Modules\Accounting\Support\AccountFlags` when a mapping is saved; a new child account inherits both flags from its parent.
+- Never test an account by its code (`1110`, `1125`…) in code; read the flag or the mapping.
+
 ## 7b. Notifications
 
 `Modules\Core\Services\NotificationService::send()` for any notification; `resolve($event, $subject)` marks the open notifications of one record as handled («تمت المعالجة», read, never deleted) — shown in the bell and notifications page from `present()['resolved_at']`.
@@ -96,7 +102,7 @@ Search boxes compare text with `normalizeSearch()` / `matchesSearch()` from `@/l
 
 ## 8. Feedback
 
-The server flashes `back()->with('success'|'warning'|'error', __('...'))` (warning = partly done); `resources/js/Components/ui/Toasts.vue` shows it. Confirm with `confirm()` from `@/lib/confirm`. Never `alert()` / `window.confirm()`.
+The server flashes `back()->with('success'|'warning'|'error', __('...'))` (warning = partly done); `resources/js/Components/ui/Toasts.vue` shows it. Confirm with `confirm()` from `@/lib/confirm`; when the action needs a reason (reopening a closed period, voiding an entry) use `confirmWithReason({ ..., reason: { label, required } })` from the same file (resolves to the reason, or `null` when cancelled). Never `alert()` / `window.confirm()` / `window.prompt()`.
 
 ## 9. Inertia + Vue panel (see the `inertia-views` skill)
 

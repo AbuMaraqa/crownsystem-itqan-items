@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 use Modules\Accounting\Entities\JournalEntry;
@@ -16,11 +17,11 @@ use Modules\Accounting\Enums\JournalEntryStatus;
 use Modules\Accounting\Http\Controllers\Admin\Concerns\DeletesManyDocuments;
 use Modules\Accounting\Http\Requests\Admin\JournalEntryRequest;
 use Modules\Accounting\Repositories\Contracts\JournalEntryRepositoryInterface;
+use Modules\Accounting\Services\CurrencyExchangeRateService;
 use Modules\Accounting\Services\JournalEntryService;
 use Modules\Accounting\Support\Number;
 use Modules\Accounting\Support\SelectOptions;
 use Modules\Accounting\Support\StatusBadge;
-use Modules\Core\Entities\Currency;
 use Modules\Core\Support\AdminFilter;
 use Modules\Core\Support\AdminTable;
 use Modules\Core\Support\RecordInfo;
@@ -63,8 +64,8 @@ class JournalEntryController extends Controller
 
     public function add(): Response
     {
-        $currencyId = Currency::query()->where('is_default', true)->value('id') ?: Currency::query()->value('id');
-        $line = ['account_id' => null, 'branch_id' => null, 'currency_id' => $currencyId, 'exchange_rate' => '1', 'debit' => '0', 'credit' => '0', 'description' => ''];
+        $currencyId = app(CurrencyExchangeRateService::class)->baseCurrencyId();
+        $line = ['account_id' => null, 'branch_id' => null, 'currency_id' => $currencyId, 'exchange_rate' => '', 'debit' => '0', 'credit' => '0', 'description' => ''];
 
         return Inertia::render('Accounting/JournalEntry/Add', [
             'entry' => [
@@ -156,7 +157,7 @@ class JournalEntryController extends Controller
                     'description' => (string) $line->description,
                 ])->values(),
             ],
-            'defaultCurrencyId' => Currency::query()->where('is_default', true)->value('id') ?: Currency::query()->value('id'),
+            'defaultCurrencyId' => app(CurrencyExchangeRateService::class)->baseCurrencyId(),
             ...$this->formOptions(),
         ]);
     }
@@ -168,6 +169,7 @@ class JournalEntryController extends Controller
         $data = $request->validated();
 
         try {
+            $this->assertManual($entry);
             $this->journalEntryService->updateDraft($entry, $data, $data['lines']);
         } catch (DomainException $exception) {
             return back()->with('error', $exception->getMessage());
@@ -179,16 +181,18 @@ class JournalEntryController extends Controller
     public function post(int $journalEntry): RedirectResponse
     {
         return $this->attempt(
-            fn (JournalEntry $entry) => $this->journalEntryService->post($entry),
+            fn (JournalEntry $entry) => $this->journalEntryService->post($this->assertManual($entry)),
             $journalEntry,
             __('Journal entry posted successfully'),
         );
     }
 
-    public function void(int $journalEntry): RedirectResponse
+    public function void(Request $request, int $journalEntry): RedirectResponse
     {
+        $reason = $request->validate(['reason' => ['nullable', 'string', 'max:1000']])['reason'] ?? null;
+
         return $this->attempt(
-            fn (JournalEntry $entry) => $this->journalEntryService->voidManual($entry),
+            fn (JournalEntry $entry) => $this->journalEntryService->voidManual($entry, $reason),
             $journalEntry,
             __('Journal entry voided successfully'),
         );
@@ -197,7 +201,7 @@ class JournalEntryController extends Controller
     public function destroy(int $journalEntry): RedirectResponse
     {
         return $this->attempt(
-            fn (JournalEntry $entry) => $this->journalEntryService->delete($entry),
+            fn (JournalEntry $entry) => $this->journalEntryService->delete($this->assertManual($entry)),
             $journalEntry,
             __('Journal entry deleted successfully'),
         );
@@ -213,7 +217,19 @@ class JournalEntryController extends Controller
      */
     protected function deleteDocument(Model $document): void
     {
-        $this->journalEntryService->delete($document);
+        $this->journalEntryService->delete($this->assertManual($document));
+    }
+
+    /**
+     * شاشة القيود تعدّل وترحّل وتحذف القيد اليدوي فقط؛ قيد المستند يتبع مستنده.
+     */
+    private function assertManual(JournalEntry $entry): JournalEntry
+    {
+        if (! $entry->isManual()) {
+            throw new DomainException(__('This journal entry belongs to a document. Use the document instead.'));
+        }
+
+        return $entry;
     }
 
     public function info(int $journalEntry): JsonResponse

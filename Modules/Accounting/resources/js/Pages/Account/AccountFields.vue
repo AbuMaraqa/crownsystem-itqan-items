@@ -21,6 +21,10 @@ export interface AccountForm {
     sort_order: number | string;
     is_postable: boolean;
     is_active: boolean;
+    /** A control account (receivables, payables, inventory, cheques): no manual journal entries. */
+    is_control: boolean;
+    /** 1 cash, 2 bank: the only accounts a voucher (and a cheque clearing) accepts. */
+    cash_kind: number | null;
 }
 
 const props = defineProps<{
@@ -28,6 +32,8 @@ const props = defineProps<{
     parents: TreeNode[];
     types: Option[];
     normalBalances: Option[];
+    /** Cash account / bank account. */
+    cashKinds: Option[];
     /** The normal balance of each account type (assets and expenses debit, the rest credit). */
     normalBalanceByType: Record<string, number>;
     /** The account itself and its children: they cannot be its parent. */
@@ -72,6 +78,8 @@ watch(
             <div class="grid gap-4">
                 <Toggle v-model="form.is_postable" :label="t('Postable')" :hint="postableHint ? t('Only postable leaf accounts can be used in journal lines.') : undefined" />
                 <Toggle v-model="form.is_active" :label="t('Active')" />
+                <Toggle v-model="form.is_control" :label="t('Control account')" :hint="t('Its balance comes from documents only, so manual journal entries cannot use it.')" />
+                <SelectInput v-model="form.cash_kind" :label="t('Cash or bank')" :options="cashKinds" :placeholder="t('Neither')" :error="form.errors.cash_kind" />
             </div>
         </Card>
     </div>

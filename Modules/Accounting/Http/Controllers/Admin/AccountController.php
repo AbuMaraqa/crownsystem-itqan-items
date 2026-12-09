@@ -11,14 +11,15 @@ use Inertia\Inertia;
 use Inertia\Response;
 use Modules\Accounting\Entities\Account;
 use Modules\Accounting\Enums\AccountType;
+use Modules\Accounting\Enums\CashAccountKind;
 use Modules\Accounting\Enums\NormalBalance;
 use Modules\Accounting\Http\Requests\Admin\AccountRequest;
 use Modules\Accounting\Repositories\Contracts\AccountRepositoryInterface;
 use Modules\Accounting\Services\AccountService;
 use Modules\Accounting\Support\AccountTree;
 use Modules\Accounting\Support\SelectOptions;
-use Modules\Core\Support\SafeDelete;
 use Modules\Core\Support\RecordInfo;
+use Modules\Core\Support\SafeDelete;
 
 /**
  * دليل الحسابات: شجرة الحسابات بارصدتها، واضافة حساب (او حساب فرعي) وتعديله وحذفه.
@@ -96,6 +97,8 @@ class AccountController extends Controller
                 'sort_order' => (int) $model->sort_order,
                 'is_postable' => (bool) $model->is_postable,
                 'is_active' => (bool) $model->is_active,
+                'is_control' => (bool) $model->is_control,
+                'cash_kind' => $model->cash_kind?->value,
             ],
             'disabledParents' => $this->accounts->selfAndDescendantIds($model),
             ...$this->formOptions(),
@@ -154,6 +157,7 @@ class AccountController extends Controller
             'normalBalances' => SelectOptions::from(NormalBalance::options()),
             // طبيعة الرصيد التي تتبع كل نوع، فيضبطها النموذج عند تغيير النوع.
             'normalBalanceByType' => $normalBalances,
+            'cashKinds' => SelectOptions::from(CashAccountKind::options()),
         ];
     }
 }

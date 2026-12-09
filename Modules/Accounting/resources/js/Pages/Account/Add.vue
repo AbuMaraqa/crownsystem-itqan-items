@@ -19,6 +19,7 @@ const props = defineProps<{
     parents: TreeNode[];
     types: Option[];
     normalBalances: Option[];
+    cashKinds: Option[];
     normalBalanceByType: Record<string, number>;
 }>();
 
@@ -28,7 +29,7 @@ const form = useForm<AccountForm>({ name: '', description: '', ...props.account 
 <template>
     <PageHeader :title="t('Add Account')" :parents="[{ title: t('Chart of Accounts'), href: route('accounting.accounts.index') }]" />
     <form @submit.prevent="form.post(route('accounting.accounts.store'))">
-        <AccountFields :form="form" :parents="parents" :types="types" :normal-balances="normalBalances" :normal-balance-by-type="normalBalanceByType" postable-hint />
+        <AccountFields :form="form" :parents="parents" :types="types" :normal-balances="normalBalances" :cash-kinds="cashKinds" :normal-balance-by-type="normalBalanceByType" postable-hint />
         <FormActions :processing="form.processing" :cancel-href="route('accounting.accounts.index')" :submit-label="t('Add Account')" />
     </form>
 </template>
