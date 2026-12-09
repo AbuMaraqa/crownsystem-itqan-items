@@ -6,6 +6,7 @@ use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Modules\Accounting\Entities\Account;
 use Modules\Accounting\Enums\AccountingPaymentMethod;
+use Modules\Accounting\Support\CashAccounts;
 use Modules\Branch\Entities\Branch;
 use Modules\Core\Entities\Currency;
 use Modules\Core\Entities\User;
@@ -30,7 +31,13 @@ abstract class VoucherRequest extends FormRequest
         return [
             'client_id' => ['bail', 'required', 'integer', Rule::exists((new User)->getTable(), 'id')],
             'branch_id' => ['bail', 'nullable', 'integer', Rule::exists((new Branch)->getTable(), 'id')],
-            'account_id' => ['bail', 'required', 'integer', Rule::exists((new Account)->getTable(), 'id')],
+            // الشيك يُقيَّد على حساب الشيكات من الربط؛ النقد والتحويل على حساب نقدية او بنك فقط.
+            'account_id' => ['bail', 'required_unless:payment_method,'.AccountingPaymentMethod::CHEQUE->value(), 'nullable', 'integer', Rule::exists((new Account)->getTable(), 'id'),
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    if ((int) $this->input('payment_method') !== AccountingPaymentMethod::CHEQUE->value() && ! CashAccounts::isCashOrBank((int) $value)) {
+                        $fail(__('A voucher accepts only a cash or bank account.'));
+                    }
+                }],
             'voucher_date' => ['required', 'date'],
             'currency_id' => ['bail', 'required', 'integer', Rule::exists((new Currency)->getTable(), 'id')],
             'exchange_rate' => ['nullable', 'numeric', 'min:0.00000001'],

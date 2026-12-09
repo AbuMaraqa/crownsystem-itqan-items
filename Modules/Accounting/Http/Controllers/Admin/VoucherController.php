@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
 use Modules\Accounting\Entities\PaymentVoucher;
@@ -24,12 +25,12 @@ use Modules\Accounting\Support\Number;
 use Modules\Accounting\Support\PartySelect;
 use Modules\Accounting\Support\SelectOptions;
 use Modules\Accounting\Support\StatusBadge;
-use Modules\Core\Support\UserCellData;
 use Modules\Core\Services\ReferenceNumberService;
 use Modules\Core\Support\AdminFilter;
 use Modules\Core\Support\AdminTable;
-use Modules\GeoLocation\Support\GeoFilters;
 use Modules\Core\Support\RecordInfo;
+use Modules\Core\Support\UserCellData;
+use Modules\GeoLocation\Support\GeoFilters;
 use Spatie\QueryBuilder\AllowedFilter;
 
 /**
@@ -203,12 +204,19 @@ abstract class VoucherController extends Controller
     }
 
     /**
-     * يحفظ النموذج (ما دام السند مسودة) ثم يرحّله، كما كان زر «ترحيل السند».
+     * يحفظ النموذج (ما دام السند مسودة) ثم يرحّله، كما كان زر «ترحيل السند». من لا يملك صلاحية
+     * التعديل يرحّل المسودة كما حُفظت، ولا تُحفظ تعديلاته (فصل المهام).
      */
-    public function post(int $voucher): RedirectResponse
+    public function post(Request $request, int $voucher): RedirectResponse
     {
+        $model = $this->vouchers->findForPage($voucher);
+
         try {
-            $this->service()->saveAndPost($this->vouchers->findForPage($voucher), $this->validated());
+            if ($request->user()->can($this->entity().' Update')) {
+                $this->service()->saveAndPost($model, $this->validated());
+            } else {
+                $this->service()->post($model);
+            }
         } catch (DomainException $exception) {
             return back()->with('error', $exception->getMessage());
         }
@@ -294,6 +302,14 @@ abstract class VoucherController extends Controller
     }
 
     /**
+     * اسم الكيان في الصلاحيات: `Accounting/ReceiptVoucher` → `Receipt Voucher`.
+     */
+    private function entity(): string
+    {
+        return Str::headline(Str::afterLast($this->page(), '/'));
+    }
+
+    /**
      * الطرف بالاسم او الهاتف او البريد (بحث PartySelect نفسه).
      */
     private function clientFilter(): AllowedFilter
@@ -321,7 +337,7 @@ abstract class VoucherController extends Controller
     private function formOptions(): array
     {
         return [
-            'accountOptions' => SelectOptions::accounts(true),
+            'accountOptions' => SelectOptions::cashAccounts(),
             'currencyOptions' => SelectOptions::currencies(),
             'paymentMethods' => SelectOptions::from(AccountingPaymentMethod::options()),
             'chequeMethod' => AccountingPaymentMethod::CHEQUE->value(),

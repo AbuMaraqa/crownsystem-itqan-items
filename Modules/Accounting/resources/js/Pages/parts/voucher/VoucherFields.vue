@@ -27,6 +27,8 @@ const props = defineProps<{
     statusLabel: string;
     /** The saved party, so its name shows before any search. */
     client?: Option | null;
+    /** The saved account's name, shown read only (a cheque voucher's account is not in the cash/bank list). */
+    accountName?: string | null;
     readonly?: boolean;
 }>();
 
@@ -69,7 +71,8 @@ watch(() => [props.form.currency_id, props.form.voucher_date], refreshRate);
                     required
                     :error="form.errors.client_id"
                 />
-                <SelectInput v-if="readonly" :model-value="form.account_id" :label="t(kind.account)" :options="options.accountOptions" disabled />
+                <TextInput v-if="readonly" :model-value="accountName ?? '-'" :label="t(kind.account)" disabled />
+                <TextInput v-else-if="isCheque" :model-value="t(kind.chequeAccount)" :label="t(kind.account)" disabled />
                 <MultiSelect v-else v-model="form.account_id" single :label="t(kind.account)" :placeholder="t('Select')" required :options="options.accountOptions" :error="form.errors.account_id" />
                 <SelectInput v-model="form.currency_id" :label="t('Currency')" required :options="options.currencyOptions" :disabled="readonly" :error="form.errors.currency_id" />
                 <TextInput :model-value="form.exchange_rate" :label="t('Exchange Rate')" dir="ltr" disabled :error="form.errors.exchange_rate" />

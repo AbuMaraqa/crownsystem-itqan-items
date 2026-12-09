@@ -5,6 +5,7 @@ namespace Modules\Accounting\Http\Requests\Admin;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Modules\Accounting\Entities\Account;
+use Modules\Accounting\Enums\CashAccountKind;
 
 /**
  * تحصيل الشيك: الحساب البنكي الذي دخل اليه (او خرج منه) المبلغ، حساب طرفي.
@@ -26,6 +27,8 @@ class ChequeRequest extends FormRequest
                 'required',
                 'integer',
                 Rule::exists((new Account)->getTable(), 'id')->where('is_postable', true)->whereNull('deleted_at'),
+                // الشيك يُحصَّل الى حساب بنكي فقط (cash_kind = bank).
+                Rule::exists((new Account)->getTable(), 'id')->where('cash_kind', CashAccountKind::BANK->value),
             ],
         ];
     }

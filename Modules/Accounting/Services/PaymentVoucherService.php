@@ -12,6 +12,7 @@ use Modules\Accounting\Enums\ChequeDirection;
 use Modules\Accounting\Enums\ChequeStatus;
 use Modules\Accounting\Enums\JournalEntryStatus;
 use Modules\Accounting\Enums\PaymentVoucherStatus;
+use Modules\Accounting\Support\CashAccounts;
 use Modules\Core\Services\ReferenceNumberService;
 
 class PaymentVoucherService
@@ -36,13 +37,18 @@ class PaymentVoucherService
         });
     }
 
+    /**
+     * يقفل صف السند ويعيد فحص حالته داخل المعاملة: نسخة قديمة من المسودة لا تعدّل سنداً رُحِّل للتو.
+     */
     public function update(PaymentVoucher $voucher, array $data): PaymentVoucher
     {
-        if (! $voucher->canBeEdited()) {
-            throw new DomainException(__('Only draft payment vouchers can be updated.'));
-        }
-
         return DB::transaction(function () use ($voucher, $data) {
+            $voucher = PaymentVoucher::query()->lockForUpdate()->findOrFail($voucher->id);
+
+            if (! $voucher->canBeEdited()) {
+                throw new DomainException(__('Only draft payment vouchers can be updated.'));
+            }
+
             $data = $this->normalizeData($data);
             unset($data['reference_no'], $data['created_by'], $data['journal_entry_id']);
 
@@ -52,14 +58,21 @@ class PaymentVoucherService
         });
     }
 
+    /**
+     * حذف المسودة بعد قفل صفها واعادة فحصها؛ قيد غير مسودة مرتبط بها يمنع الحذف (يُلغى ولا يُحذف).
+     */
     public function delete(PaymentVoucher $voucher): void
     {
-        if (! $voucher->canBeEdited()) {
-            throw new DomainException(__('Only draft payment vouchers can be deleted.'));
-        }
-
         DB::transaction(function () use ($voucher) {
-            $voucher->load('journalEntry.lines');
+            $voucher = PaymentVoucher::query()->with('journalEntry')->lockForUpdate()->findOrFail($voucher->id);
+
+            if (! $voucher->canBeEdited()) {
+                throw new DomainException(__('Only draft payment vouchers can be deleted.'));
+            }
+
+            if ($voucher->journalEntry && $voucher->journalEntry->status !== JournalEntryStatus::DRAFT) {
+                throw new DomainException(__('The voucher journal entry is not a draft. Cancel the voucher instead of deleting it.'));
+            }
 
             if ($voucher->journalEntry) {
                 $voucher->journalEntry->lines()->delete();
@@ -117,6 +130,17 @@ class PaymentVoucherService
 
             if ($voucher->payment_method === AccountingPaymentMethod::CHEQUE && blank($voucher->cheque_number)) {
                 throw new DomainException(__('Cheque number is required for cheque payment vouchers.'));
+            }
+
+            if ($voucher->payment_method === AccountingPaymentMethod::CHEQUE && ! $voucher->cheque) {
+                CashAccounts::assertNoOpenCheque($voucher->cheque_number, $voucher->cheque_bank_name, ChequeDirection::OUTGOING);
+            }
+
+            // الحساب يُفحص ثانية عند الترحيل: مسودة قديمة قد تحمل حساباً ليس نقدية او بنكاً.
+            $accountId = CashAccounts::voucherAccountId($voucher->payment_method, ChequeDirection::OUTGOING, $voucher->account_id);
+
+            if ($accountId !== (int) $voucher->account_id) {
+                $voucher->update(['account_id' => $accountId]);
             }
 
             $entry = $this->createJournalEntry($voucher);
@@ -203,11 +227,12 @@ class PaymentVoucherService
 
         $paymentMethod = AccountingPaymentMethod::tryFrom((int) ($data['payment_method'] ?? AccountingPaymentMethod::CASH->value()))
             ?? AccountingPaymentMethod::CASH;
+        $accountId = CashAccounts::voucherAccountId($paymentMethod, ChequeDirection::OUTGOING, filled($data['account_id'] ?? null) ? (int) $data['account_id'] : null);
 
         return [
             'client_id' => (int) $data['client_id'],
             'branch_id' => filled($data['branch_id'] ?? null) ? (int) $data['branch_id'] : null,
-            'account_id' => (int) $data['account_id'],
+            'account_id' => $accountId,
             'voucher_date' => $voucherDate,
             'currency_id' => $currencyId,
             'exchange_rate' => $this->decimalValue($exchangeRate, 1, 8),
