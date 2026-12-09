@@ -4,7 +4,9 @@ namespace Modules\Core\Http\Requests\Admin;
 
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Modules\Accounting\Entities\AdditionalCostType;
+use Modules\Accounting\Services\CurrencyExchangeRateService;
 use Modules\Core\Entities\Currency;
 use Modules\Core\Support\DashboardTheme;
 
@@ -24,7 +26,14 @@ class SettingRequest extends FormRequest
             'site_name' => ['required', 'string', 'max:255'],
             'email_address_for_contact' => ['required', 'email', 'max:255'],
             'site_description' => ['required', 'string'],
-            'base_currency_id' => ['required', 'integer', Rule::exists((new Currency)->getTable(), 'id')],
+            'base_currency_id' => ['required', 'integer', Rule::exists((new Currency)->getTable(), 'id'), function (string $attribute, mixed $value, \Closure $fail): void {
+                // بعد اول قيد تثبت العملة الاساسية (CurrencyExchangeRateService مصدر القاعدة).
+                try {
+                    app(CurrencyExchangeRateService::class)->assertBaseCurrencyCanBecome((int) $value);
+                } catch (ValidationException $exception) {
+                    $fail($exception->errors()['base_currency_id'][0]);
+                }
+            }],
             'weight_variance_tolerance' => ['required', 'numeric', 'min:0', 'max:100'],
             'logo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp,gif', 'max:5120'],
             'remove_logo' => ['boolean'],

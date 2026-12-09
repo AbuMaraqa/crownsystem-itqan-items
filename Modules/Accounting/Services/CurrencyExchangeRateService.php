@@ -5,6 +5,7 @@ namespace Modules\Accounting\Services;
 use DomainException;
 use Illuminate\Validation\ValidationException;
 use Modules\Accounting\Entities\CurrencyExchangeRate;
+use Modules\Accounting\Entities\JournalEntry;
 use Modules\Core\Entities\Currency;
 use Modules\Core\Settings\GeneralSettings;
 use Modules\Core\Support\SafeDelete;
@@ -18,6 +19,27 @@ class CurrencyExchangeRateService
         return $settings->base_currency_id
             ?: Currency::query()->where('is_default', true)->value('id')
             ?: Currency::query()->value('id');
+    }
+
+    /**
+     * العملة الاساسية تثبت بعد اول قيد: مبالغ القيود بالعملة الاساسية محسوبة بها، وتغييرها يجعل
+     * الدفاتر والتقارير بعملتين دون تحويل (IAS 21.35 - تغيير العملة الوظيفية يُعالج مستقبلياً بتحويل كامل).
+     */
+    public function baseCurrencyIsLocked(): bool
+    {
+        return JournalEntry::query()->exists();
+    }
+
+    /**
+     * @throws ValidationException حين تتغير العملة الاساسية بعد تسجيل قيود
+     */
+    public function assertBaseCurrencyCanBecome(?int $currencyId): void
+    {
+        if ($currencyId && (int) $currencyId !== (int) $this->baseCurrencyId() && $this->baseCurrencyIsLocked()) {
+            throw ValidationException::withMessages([
+                'base_currency_id' => __('The base currency cannot be changed after journal entries have been recorded.'),
+            ]);
+        }
     }
 
     public function rateFor(?int $currencyId, ?string $date = null): ?float

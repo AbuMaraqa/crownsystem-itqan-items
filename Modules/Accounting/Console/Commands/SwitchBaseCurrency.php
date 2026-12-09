@@ -6,7 +6,6 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Entities\CurrencyExchangeRate;
 use Modules\Accounting\Entities\JournalEntry;
-use Modules\Accounting\Enums\JournalEntryStatus;
 use Modules\Accounting\Services\CurrencyExchangeRateService;
 use Modules\Core\Entities\Currency;
 use Modules\Core\Settings\GeneralSettings;
@@ -18,12 +17,12 @@ use Modules\Core\Settings\GeneralSettings;
  * - تُضاف لكل عملة نشطة سعر صرف بتاريخ اليوم في جدول اسعار الصرف المحاسبي:
  *   المبلغ بالعملة الاساسية = المبلغ × السعر.
  *
- * القيود المرحّلة سابقا محسوبة بالعملة القديمة ولا تُحوَّل، لذلك يرفض الامر التنفيذ
- * عند وجودها الا مع --force (مناسب لبيانات تجريبية فقط).
+ * القيود (مرحّلة او مسودة) محسوبة بالعملة القديمة ولا تُحوَّل، لذلك يرفض الامر التنفيذ ما دام
+ * في النظام اي قيد؛ لا يوجد خيار لتجاوز ذلك (معايير IFRS - GL-10). القاعدة نفسها في شاشة الاعدادات.
  */
 class SwitchBaseCurrency extends Command
 {
-    protected $signature = 'accounting:switch-base-currency {code : ISO code of the new base currency, e.g. ILS} {--force : Run even when posted journal entries exist}';
+    protected $signature = 'accounting:switch-base-currency {code : ISO code of the new base currency, e.g. ILS}';
 
     protected $description = 'Change the company base currency and recalculate exchange rates against it';
 
@@ -45,10 +44,9 @@ class SwitchBaseCurrency extends Command
             return self::SUCCESS;
         }
 
-        $posted = JournalEntry::query()->where('status', JournalEntryStatus::POSTED->value())->count();
-
-        if ($posted > 0 && ! $this->option('force')) {
-            $this->error("There are {$posted} posted journal entries recorded in the current base currency. Re-run with --force only if they are test data.");
+        if ($rates->baseCurrencyIsLocked()) {
+            $count = JournalEntry::query()->count();
+            $this->error("There are {$count} journal entries recorded in the current base currency. The base currency cannot change once entries exist.");
 
             return self::FAILURE;
         }
@@ -90,10 +88,6 @@ class SwitchBaseCurrency extends Command
         });
 
         $this->info("Base currency is now {$new->code}.");
-
-        if ($posted > 0) {
-            $this->warn("{$posted} posted journal entries keep their old base amounts.");
-        }
 
         return self::SUCCESS;
     }

@@ -5,6 +5,7 @@ namespace Modules\Core\Services;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Modules\Accounting\Services\CurrencyExchangeRateService;
 use Modules\Core\Repositories\Contracts\SettingRepositoryInterface;
 use Modules\Core\Settings\GeneralSettings;
 
@@ -20,6 +21,8 @@ class SettingService
      */
     public function save(array $data, ?UploadedFile $logo, ?int $userId): void
     {
+        app(CurrencyExchangeRateService::class)->assertBaseCurrencyCanBecome(isset($data['base_currency_id']) ? (int) $data['base_currency_id'] : null);
+
         DB::transaction(function () use ($data, $logo, $userId): void {
             $holder = $this->settings->logoHolder();
 
@@ -43,7 +46,7 @@ class SettingService
                     $this->general->{$key} = filled($data[$key]) ? trim($data[$key]) : null;
                 }
             }
-            $this->general->site_logo_url =$this->settings->logoHolder()->getFirstMediaUrl('logo') ?: null;
+            $this->general->site_logo_url = $this->settings->logoHolder()->getFirstMediaUrl('logo') ?: null;
             $this->general->save();
 
             if (array_key_exists('app_versions', $data)) {
