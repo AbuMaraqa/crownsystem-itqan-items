@@ -35,8 +35,8 @@ use Modules\Accounting\Support\StatusBadge;
 use Modules\Core\Services\ReferenceNumberService;
 use Modules\Core\Support\AdminFilter;
 use Modules\Core\Support\AdminTable;
-use Modules\Core\Support\UserCellData;
 use Modules\Core\Support\RecordInfo;
+use Modules\Core\Support\UserCellData;
 use Spatie\QueryBuilder\AllowedFilter;
 
 /**
@@ -170,7 +170,7 @@ class SalesOrderController extends Controller
 
         return Inertia::render('Accounting/SalesOrder/Add', [
             'order' => $order,
-            'referenceNo' => app(ReferenceNumberService::class)->preview('sales_order', now(), ['prefix' => 'SORD']),
+            'referenceNo' => app(ReferenceNumberService::class)->preview('sales_order', now()),
             'statusLabel' => SalesOrderStatus::DRAFT->getLabel(),
             'client' => $quotation?->client ? ['value' => $quotation->client->id, 'label' => (string) $quotation->client->name] : null,
             'quotation' => $quotation ? ['value' => $quotation->id, 'label' => (string) $quotation->reference_no] : null,

@@ -7,19 +7,18 @@ use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Entities\JournalEntry;
 use Modules\Accounting\Entities\SalesInvoice;
 use Modules\Accounting\Entities\SalesOrder;
+use Modules\Accounting\Entities\SalesOrderItem;
 use Modules\Accounting\Entities\SalesReturn;
 use Modules\Accounting\Entities\Tax;
 use Modules\Accounting\Enums\JournalEntryStatus;
 use Modules\Accounting\Enums\SalesInvoiceStatus;
 use Modules\Accounting\Enums\SalesOrderStatus;
 use Modules\Accounting\Enums\SalesReturnStatus;
-use Modules\Accounting\Entities\SalesOrderItem;
+use Modules\Accounting\Support\GridLine;
 use Modules\Accounting\Support\ItemsGrid;
 use Modules\Accounting\Support\SalesServiceLine;
-use Modules\Accounting\Support\GridLine;
 use Modules\Accounting\Support\WeightPieces;
 use Modules\Core\Services\ReferenceNumberService;
-use Modules\Items\Entities\Product;
 
 class SalesInvoiceService
 {
@@ -46,9 +45,7 @@ class SalesInvoiceService
             $data = array_merge($data, $this->calculateTotals($items, $data['invoice_discount'], $data['tax_rate']));
             $data['reference_no'] = app(ReferenceNumberService::class)->generate(
                 'sales_invoice',
-                $data['invoice_date'],
-                ['prefix' => 'SINV']
-            );
+                $data['invoice_date'], ['branch_id' => $data['branch_id'] ?? null]);
             $data['status'] = SalesInvoiceStatus::DRAFT->value();
             $data['created_by'] = $data['created_by'] ?? auth()->id();
 
@@ -371,6 +368,7 @@ class SalesInvoiceService
             'invoice_discount' => $this->decimalValue($data['invoice_discount'] ?? ($inheritFromSource ? $order?->order_discount : null) ?? 0),
             'tax_rate' => $this->decimalValue($tax?->rate ?? 0),
             'notes' => $data['notes'] ?? ($inheritFromSource ? $order?->notes : null),
+            'manual_no' => filled($data['manual_no'] ?? null) ? trim((string) $data['manual_no']) : null,
         ];
     }
 

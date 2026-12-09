@@ -57,6 +57,7 @@ watch(() => [props.form.currency_id, props.form.voucher_date], refreshRate);
             <div class="grid gap-4 md:grid-cols-2">
                 <TextInput :model-value="referenceNo" :label="t('Reference No')" dir="ltr" disabled />
                 <TextInput :model-value="statusLabel" :label="t('Status')" disabled />
+                <TextInput v-model="form.manual_no" :label="t('Manual No')" dir="ltr" :maxlength="100" :disabled="readonly" :error="form.errors.manual_no" />
                 <TextInput v-model="form.voucher_date" type="date" :label="t('Voucher Date')" required :disabled="readonly" :error="form.errors.voucher_date" />
                 <TextInput v-if="readonly" :model-value="client?.label ?? '-'" :label="t('Customer / Supplier')" disabled />
                 <RemoteSelect

@@ -29,8 +29,8 @@ use Modules\Core\Entities\User;
 use Modules\Core\Services\ReferenceNumberService;
 use Modules\Core\Support\AdminFilter;
 use Modules\Core\Support\AdminTable;
-use Modules\Core\Support\UserCellData;
 use Modules\Core\Support\RecordInfo;
+use Modules\Core\Support\UserCellData;
 use Spatie\QueryBuilder\AllowedFilter;
 
 /**
@@ -117,7 +117,7 @@ class SalesQuotationController extends Controller
                 'notes' => null,
                 'items' => [],
             ],
-            'referenceNo' => app(ReferenceNumberService::class)->preview('sales_quotation', now(), ['prefix' => 'SQUO']),
+            'referenceNo' => app(ReferenceNumberService::class)->preview('sales_quotation', now()),
             'statusLabel' => SalesQuotationStatus::DRAFT->getLabel(),
             ...$this->formOptions(),
         ]);

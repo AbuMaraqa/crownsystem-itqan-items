@@ -13,6 +13,7 @@ import DocumentAddBoldDuotoneIcon from '~icons/solar/document-add-bold-duotone';
 import DocumentTextBoldDuotoneIcon from '~icons/solar/document-text-bold-duotone';
 import GlobalBoldDuotoneIcon from '~icons/solar/global-bold-duotone';
 import GraphNewBoldDuotoneIcon from '~icons/solar/graph-new-bold-duotone';
+import HashtagSquareBoldDuotoneIcon from '~icons/solar/hashtag-square-bold-duotone';
 import Home2BoldDuotoneIcon from '~icons/solar/home-2-bold-duotone';
 import HourglassBoldDuotoneIcon from '~icons/solar/hourglass-bold-duotone';
 import HourglassLineBoldDuotoneIcon from '~icons/solar/hourglass-line-bold-duotone';
@@ -54,6 +55,7 @@ export const navIcons: Record<string, Component> = {
     'solar-document-text-bold-duotone': DocumentTextBoldDuotoneIcon,
     'solar-global-bold-duotone': GlobalBoldDuotoneIcon,
     'solar-graph-new-bold-duotone': GraphNewBoldDuotoneIcon,
+    'solar-hashtag-square-bold-duotone': HashtagSquareBoldDuotoneIcon,
     'solar-home-2-bold-duotone': Home2BoldDuotoneIcon,
     'solar-hourglass-bold-duotone': HourglassBoldDuotoneIcon,
     'solar-hourglass-line-bold-duotone': HourglassLineBoldDuotoneIcon,

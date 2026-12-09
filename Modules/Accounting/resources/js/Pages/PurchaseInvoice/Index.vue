@@ -39,6 +39,7 @@ interface InvoiceRow {
     journal_entry: string | null;
     status: StatusBadge | null;
     notes: string | null;
+    manual_no: string | null;
     deleted: boolean;
     editable: boolean;
 }
@@ -145,6 +146,7 @@ function viewFields(row: InvoiceRow): ViewField[] {
         { label: t('Tax'), value: row.tax },
         { label: t('Tax Rate'), value: row.tax_rate },
         { label: t('Balance Due'), value: row.total_amount_full },
+        { label: t('Manual No'), value: row.manual_no },
         { label: t('Notes'), value: row.notes },
     ];
 }

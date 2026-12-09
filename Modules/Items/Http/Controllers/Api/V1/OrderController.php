@@ -10,6 +10,7 @@ use Illuminate\Support\Str;
 use Modules\Core\Entities\User;
 use Modules\Core\Events\RefreshNotificationEvent;
 use Modules\Core\Notifications\GeneralNotification;
+use Modules\Core\Services\ReferenceNumberService;
 use Modules\Core\Traits\ApiResponse;
 use Modules\Items\Entities\Addon;
 use Modules\Items\Entities\AddonOption;
@@ -400,11 +401,8 @@ class OrderController extends Controller
      */
     private function generateOrderNumber(): string
     {
-        $order_id_to_use = ((int) Order::query()->max('id')) + 1;
-        $now = now();
-        $datePart = $now->format('ydm');
-        $timePart = $now->format('Hi');
-        return $datePart . $timePart . $order_id_to_use;
+        // ترقيم موحّد من سجل أنواع المستندات
+        return app(ReferenceNumberService::class)->generate('store_order', now());
     }
 
     /**

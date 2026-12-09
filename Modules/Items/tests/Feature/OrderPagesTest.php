@@ -123,7 +123,7 @@ class OrderPagesTest extends TestCase
         $this->assertEquals(35, $order->total);
         $this->assertSame(OrderStatus::PENDING, $order->status);
         $this->assertSame((int) $this->user->id, (int) $order->created_by);
-        $this->assertNotEmpty($order->order_number);
+        $this->assertMatchesRegularExpression('/^ORD-'.now()->format('Y').'-\d{5}$/', $order->order_number);
         $this->assertEquals([10, 2.5], $order->items->pluck('price')->map(fn ($price) => (float) $price)->all());
         $this->assertEquals([20, 10], $order->items->pluck('total_price')->map(fn ($price) => (float) $price)->all());
     }

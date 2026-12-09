@@ -38,7 +38,7 @@ class StockTransferService
         return DB::transaction(function () use ($data) {
             $header = $this->normalizeHeader($data);
             $items = $this->normalizeItems($data['items'] ?? [], $header);
-            $header['reference_no'] = app(ReferenceNumberService::class)->generate('stock_transfer', $header['transfer_date'], ['prefix' => 'TRF']);
+            $header['reference_no'] = app(ReferenceNumberService::class)->generate('stock_transfer', $header['transfer_date']);
             $header['status'] = InventoryDocumentStatus::DRAFT->value();
             $header['created_by'] = $data['created_by'] ?? auth()->id();
 

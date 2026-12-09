@@ -142,6 +142,7 @@ watch(
             <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <TextInput :model-value="referenceNo" :label="t('Reference No')" dir="ltr" disabled />
                 <TextInput :model-value="statusLabel" :label="t('Status')" disabled />
+                <TextInput v-model="form.manual_no" :label="t('Manual No')" dir="ltr" :maxlength="100" :disabled="readonly" :error="form.errors.manual_no" />
                 <div class="sm:col-span-2">
                     <TextInput v-if="readonly" :model-value="client?.label ?? '-'" :label="t('Supplier')" disabled />
                     <RemoteSelect

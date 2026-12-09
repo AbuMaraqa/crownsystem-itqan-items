@@ -40,6 +40,7 @@ abstract class VoucherRequest extends FormRequest
             'cheque_bank_name' => ['nullable', 'string', 'max:255'],
             'cheque_date' => [$cheque, 'nullable', 'date'],
             'notes' => ['nullable', 'string', 'max:10000'],
+            'manual_no' => ['nullable', 'string', 'max:100'],
         ];
     }
 
@@ -61,6 +62,7 @@ abstract class VoucherRequest extends FormRequest
             'cheque_bank_name' => __('Cheque Bank'),
             'cheque_date' => __('Cheque Due Date'),
             'notes' => __('Notes'),
+            'manual_no' => __('Manual No'),
         ];
     }
 

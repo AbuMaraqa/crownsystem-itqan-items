@@ -31,8 +31,8 @@ use Modules\Branch\Enums\BranchStatus;
 use Modules\Core\Services\ReferenceNumberService;
 use Modules\Core\Support\AdminFilter;
 use Modules\Core\Support\AdminTable;
-use Modules\Core\Support\UserCellData;
 use Modules\Core\Support\RecordInfo;
+use Modules\Core\Support\UserCellData;
 use Spatie\QueryBuilder\AllowedFilter;
 
 /**
@@ -123,7 +123,7 @@ class PurchaseOrderController extends Controller
             'order' => $order,
             'supplier' => $this->option($salesOrder?->directSupplier ?? null),
             'customer' => $this->option($salesOrder?->client),
-            'referenceNo' => app(ReferenceNumberService::class)->preview('purchase_order', now(), ['prefix' => 'PORD']),
+            'referenceNo' => app(ReferenceNumberService::class)->preview('purchase_order', now()),
             'statusLabel' => PurchaseOrderStatus::DRAFT->getLabel(),
             'branchClosed' => $request->user()?->branch?->status === BranchStatus::CLOSED,
             ...$this->formOptions($order['direct_customer_id']),

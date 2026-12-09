@@ -6,6 +6,8 @@ import type { Option } from '../types';
  */
 export interface VoucherKind {
     routes: string;
+    /** Key in Modules\Core\Support\DocumentTypes (numbering). */
+    documentType: string;
     entity: string;
     title: string;
     list: string;
@@ -19,6 +21,7 @@ export interface VoucherKind {
 
 export const paymentVoucher: VoucherKind = {
     routes: 'accounting.payment-vouchers',
+    documentType: 'payment_voucher',
     entity: 'Payment Voucher',
     title: 'Payment Voucher',
     list: 'Payment Vouchers',
@@ -32,6 +35,7 @@ export const paymentVoucher: VoucherKind = {
 
 export const receiptVoucher: VoucherKind = {
     routes: 'accounting.receipt-vouchers',
+    documentType: 'receipt_voucher',
     entity: 'Receipt Voucher',
     title: 'Receipt Voucher',
     list: 'Receipt Vouchers',
@@ -62,6 +66,7 @@ export interface VoucherForm {
     cheque_bank_name: string | null;
     cheque_date: string | null;
     notes: string | null;
+    manual_no: string | null;
 }
 
 /** Form choices from VoucherController::formOptions. */

@@ -33,6 +33,7 @@ export interface VoucherRow {
     status: StatusBadgeData | null;
     cheque_number: string | null;
     notes: string | null;
+    manual_no: string | null;
     editable: boolean;
     deleted: boolean;
 }
@@ -90,6 +91,7 @@ function viewFields(row: VoucherRow): ViewField[] {
         { label: t('Payment Method'), value: row.payment_method },
         { label: t('Amount'), value: row.amount_full },
         { label: t('Cheque Number'), value: row.cheque_number },
+        { label: t('Manual No'), value: row.manual_no },
         { label: t('Notes'), value: row.notes },
     ];
 }

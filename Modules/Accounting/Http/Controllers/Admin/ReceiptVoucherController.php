@@ -28,9 +28,9 @@ class ReceiptVoucherController extends VoucherController
         return 'accounting.receipt-vouchers';
     }
 
-    protected function sequence(): array
+    protected function sequence(): string
     {
-        return ['receipt_voucher', 'RCT'];
+        return 'receipt_voucher';
     }
 
     protected function service(): ReceiptVoucherService

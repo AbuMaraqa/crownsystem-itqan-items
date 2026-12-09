@@ -16,6 +16,8 @@ import { route } from '@/lib/route';
 
 import { createGridApi, getJson } from '../parts/items-grid/api';
 import type { Option } from '../parts/types';
+import { useReferencePreview } from '../parts/useReferencePreview';
+
 import { DOCUMENT, type SalesReturnCreateForm } from './types';
 
 /**
@@ -28,6 +30,7 @@ defineOptions({ layout: AdminLayout });
 const props = defineProps<{ salesReturn: SalesReturnCreateForm; referenceNo: string; statusLabel: string; warehouseOptions: Option[] }>();
 
 const form = useForm<SalesReturnCreateForm>(props.salesReturn);
+const previewNo = useReferencePreview('sales_return', props.referenceNo, () => form.return_date);
 const api = createGridApi(DOCUMENT, () => ({ partyId: form.client_id, exchangeRate: null }));
 
 interface InvoiceDefaults {
@@ -72,7 +75,7 @@ async function chooseInvoice(id: string | number | null | undefined): Promise<vo
         <div class="grid gap-4 lg:grid-cols-3">
             <Card class="lg:col-span-2" :title="t('Sales Return Details')">
                 <div class="grid gap-4 sm:grid-cols-2">
-                    <TextInput :model-value="referenceNo" :label="t('Reference No')" dir="ltr" disabled />
+                    <TextInput :model-value="previewNo" :label="t('Reference No')" dir="ltr" disabled />
                     <TextInput :model-value="statusLabel" :label="t('Status')" disabled />
                     <TextInput v-model="form.return_date" type="date" :label="t('Return Date')" required :error="form.errors.return_date" />
                     <RemoteSelect v-model="form.client_id" :url="api.partiesUrl()" :label="t('Customer')" :placeholder="t('Select')" required :error="form.errors.client_id" />

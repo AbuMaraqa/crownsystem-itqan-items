@@ -27,8 +27,8 @@ use Modules\Accounting\Support\StatusBadge;
 use Modules\Core\Services\ReferenceNumberService;
 use Modules\Core\Support\AdminFilter;
 use Modules\Core\Support\AdminTable;
-use Modules\Core\Support\UserCellData;
 use Modules\Core\Support\RecordInfo;
+use Modules\Core\Support\UserCellData;
 use Spatie\QueryBuilder\AllowedFilter;
 
 /**
@@ -112,7 +112,7 @@ class PurchaseReturnController extends Controller
                 'tax_id' => null,
                 'exchange_rate' => $rate ? number_format($rate, 8, '.', '') : '1',
             ],
-            'referenceNo' => app(ReferenceNumberService::class)->preview('purchase_return', now(), ['prefix' => 'PRET']),
+            'referenceNo' => app(ReferenceNumberService::class)->preview('purchase_return', now()),
             'statusLabel' => PurchaseReturnStatus::DRAFT->getLabel(),
             ...$this->documentOptions(),
         ]);

@@ -89,6 +89,7 @@ final class PermissionLabels
         'Brand' => 'العلامات التجارية',
         'Category' => 'التصنيفات',
         'Calendar' => 'التقويم',
+        'Document Numbering' => 'ترقيم المستندات',
         'Cheque' => 'الشيكات',
         'City' => 'المدن',
         'Clearance Attachment Type' => 'أنواع مرفقات التخليص',

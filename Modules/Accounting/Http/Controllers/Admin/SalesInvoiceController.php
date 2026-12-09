@@ -30,8 +30,8 @@ use Modules\Accounting\Support\StatusBadge;
 use Modules\Core\Services\ReferenceNumberService;
 use Modules\Core\Support\AdminFilter;
 use Modules\Core\Support\AdminTable;
-use Modules\Core\Support\UserCellData;
 use Modules\Core\Support\RecordInfo;
+use Modules\Core\Support\UserCellData;
 use Spatie\QueryBuilder\AllowedFilter;
 
 /**
@@ -97,6 +97,7 @@ class SalesInvoiceController extends Controller
                     'total_amount_full' => Number::money($invoice->total_amount),
                     'status' => StatusBadge::of($invoice->status),
                     'notes' => $invoice->notes,
+                    'manual_no' => $invoice->manual_no,
                     'deleted' => $invoice->trashed(),
                     'editable' => ! $invoice->trashed() && $invoice->canBeEdited(),
                 ]),
@@ -125,10 +126,11 @@ class SalesInvoiceController extends Controller
                 'tax_id' => null,
                 'invoice_discount' => '0',
                 'notes' => null,
+                'manual_no' => null,
                 'items' => [],
                 'services' => [],
             ],
-            'referenceNo' => app(ReferenceNumberService::class)->preview('sales_invoice', now(), ['prefix' => 'SINV']),
+            'referenceNo' => app(ReferenceNumberService::class)->preview('sales_invoice', now()),
             'statusLabel' => SalesInvoiceStatus::DRAFT->getLabel(),
             ...$this->formOptions(),
         ]);
@@ -191,6 +193,7 @@ class SalesInvoiceController extends Controller
                 'tax_id' => $invoice->tax_id,
                 'invoice_discount' => Number::money($invoice->invoice_discount),
                 'notes' => $invoice->notes,
+                'manual_no' => $invoice->manual_no,
                 'items' => ItemsGridState::rows(
                     $invoice->items->reject(fn ($item): bool => $item->isService())->values(),
                     ['sales_order_item_id'],

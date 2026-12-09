@@ -30,7 +30,7 @@ class SalesInvoice extends Model
      */
     public static function searchColumns(): array
     {
-        return ['reference_no', 'notes'];
+        return ['reference_no', 'manual_no', 'notes'];
     }
 
     protected $fillable = [
@@ -58,6 +58,7 @@ class SalesInvoice extends Model
         'paid_amount',
         'outstanding_amount',
         'notes',
+        'manual_no',
         'created_by',
     ];
 
