@@ -261,13 +261,19 @@ class ProductService
             $columns['slug'] = Product::uniqueSlug($data['name'] ?? null, $product?->id);
         }
 
-        // رقم الصنف الفارغ: عند الاضافة رقم فئته الاولى وبعده تسلسل (كما في النظام القديم)، والا
-        // يُولَّد تلقائياً؛ ويبقى الرقم الحالي عند التعديل.
-        if (blank($columns['sku'] ?? null)) {
+        // رقم الصنف الفارغ من ItemCode: عند الاضافة رقم تصنيفه الاول وبعده اربع خانات، ويبقى
+        // الرقم الحالي عند التعديل. الصنف المرقّم بلا تصنيف (رقمه فارغ او كما هو في النموذج) ينتقل
+        // رقمه الى اول تصنيف مرقّم يُحفظ فيه.
+        $postedSku = (string) ($columns['sku'] ?? '');
+
+        if ($product && ! $product->parent_id && ItemCode::isUnfiled((string) $product->sku)
+            && ($postedSku === '' || $postedSku === (string) $product->sku) && $this->categoryCode($data) !== null) {
+            $columns['sku'] = $this->numberInCategory($data);
+        } elseif ($postedSku === '') {
             unset($columns['sku']);
 
-            if (! $product && ($number = $this->numberInCategory($data))) {
-                $columns['sku'] = $number;
+            if (! $product) {
+                $columns['sku'] = $this->numberInCategory($data);
             }
         }
 
@@ -275,16 +281,30 @@ class ProductService
     }
 
     /**
-     * رقم صنف جديد في فئته الاولى (ItemCode::nextChild)، او null حين لا رقم للفئة.
+     * رقم صنف جديد في تصنيفه الاول (ItemCode::forItem)، وبلا تصنيف مرقّم تحت UNFILED.
+     *
+     * @param  array<string, mixed>  $data
+     *
+     * @throws DomainException امتلأت ارقام التصنيف
+     */
+    private function numberInCategory(array $data): string
+    {
+        $categoryId = Arr::first((array) ($data['category_id'] ?? []));
+
+        return ItemCode::forItem($categoryId ? (int) $categoryId : null);
+    }
+
+    /**
+     * رقم التصنيف الاول في النموذج، او null بلا تصنيف مرقّم.
      *
      * @param  array<string, mixed>  $data
      */
-    private function numberInCategory(array $data): ?string
+    private function categoryCode(array $data): ?string
     {
         $categoryId = Arr::first((array) ($data['category_id'] ?? []));
         $code = $categoryId ? Category::query()->whereKey((int) $categoryId)->value('code') : null;
 
-        return filled($code) ? ItemCode::nextChild((string) $code) : null;
+        return filled($code) ? (string) $code : null;
     }
 
     /**

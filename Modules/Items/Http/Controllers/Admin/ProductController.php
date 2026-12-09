@@ -106,7 +106,11 @@ class ProductController extends Controller
 
     public function store(ProductRequest $request): RedirectResponse
     {
-        $this->productService->create($request->forService(), app()->getLocale(), $request->user()->id);
+        try {
+            $this->productService->create($request->forService(), app()->getLocale(), $request->user()->id);
+        } catch (DomainException $exception) {
+            return back()->withInput()->with('error', $exception->getMessage());
+        }
 
         return to_route('products.index')->with('success', __('Product created successfully'));
     }
@@ -136,7 +140,11 @@ class ProductController extends Controller
         /** @var Product $model */
         $model = $this->products->findOrFail($product);
 
-        $this->productService->update($model, $request->forService(), app()->getLocale(), $request->user()->id);
+        try {
+            $this->productService->update($model, $request->forService(), app()->getLocale(), $request->user()->id);
+        } catch (DomainException $exception) {
+            return back()->withInput()->with('error', $exception->getMessage());
+        }
 
         return to_route('products.index')->with('success', __('Product updated successfully'));
     }
@@ -212,8 +220,8 @@ class ProductController extends Controller
             'rows' => collect([$model, ...$model->variations])->map(fn (Product $row) => [
                 'id' => $row->id,
                 'name' => (string) $row->name,
-                'code' => (string) ($row->barcode ?: $row->sku),
-                'svg' => filled($row->barcode) ? $pdf->generateBarcodeSvg($row->barcode, 'C128', 1, 40) : '',
+                'code' => $row->label_code,
+                'svg' => $pdf->generateBarcodeSvg($row->label_code, 'C128', 1, 40),
             ])->values(),
         ]);
     }

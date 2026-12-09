@@ -189,7 +189,7 @@ class ItemTreeOperationsTest extends TestCase
             ->assertSessionHas('success');
 
         $item->refresh();
-        $this->assertSame('00002002', $item->sku);
+        $this->assertSame('000020001', $item->sku);
         $this->assertSame([(int) $to->id], $item->categories()->pluck((new Category)->getTable().'.id')->map(fn ($id): int => (int) $id)->all());
     }
 
@@ -209,9 +209,9 @@ class ItemTreeOperationsTest extends TestCase
         $this->assertStringStartsWith('00002001', $child->fresh()->code);
         $this->assertStringStartsWith('00002001', $profile->fresh()->sku);
         $this->assertStringStartsWith('00002001', $item->fresh()->sku);
-        // صنف اللون يبقى تحت صنفه برقمه.
+        // صنف اللون يبقى تحت صنفه ويتبع رقمه.
         $this->assertSame((int) $profile->id, (int) $colour->fresh()->parent_id);
-        $this->assertSame('00001001002-1', $colour->fresh()->sku);
+        $this->assertSame($profile->fresh()->sku.'-1', $colour->fresh()->sku);
     }
 
     public function test_moving_a_category_to_the_root_uses_a_root_code(): void

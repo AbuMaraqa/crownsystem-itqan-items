@@ -7,6 +7,6 @@
     </div>
 
     <div>
-        {!! $pdfService->generateBarcode($product->barcode) !!}
+        {!! $pdfService->generateBarcode($product->label_code) !!}
     </div>
 </div>

@@ -165,18 +165,18 @@ class ItemCardOneFormTest extends TestCase
 
         $product = Product::query()->latest('id')->firstOrFail();
         $this->assertSame([$category->id], $this->categoryIds($product));
-        $this->assertSame('004001', $product->sku);
+        $this->assertSame('0040001', $product->sku);
     }
 
     public function test_a_new_item_on_the_item_page_is_numbered_after_its_category_too(): void
     {
         $category = $this->category('شبابيك', '005');
-        $this->product('قائم', ['sku' => '005001'])->categories()->attach($category->id);
+        $this->product('قائم', ['sku' => '0050001'])->categories()->attach($category->id);
 
         $this->send('post', route('products.store'), $this->newItem(['name' => 'شباك', 'category_id' => [$category->id]]))->assertSessionHasNoErrors();
 
         $product = Product::query()->latest('id')->firstOrFail();
-        $this->assertSame('005002', $product->sku);
+        $this->assertSame('0050002', $product->sku);
 
         // رقم مكتوب يبقى كما هو.
         $this->send('post', route('products.store'), $this->newItem(['name' => 'باب', 'sku' => 'MY-1', 'category_id' => [$category->id]]))->assertSessionHasNoErrors();

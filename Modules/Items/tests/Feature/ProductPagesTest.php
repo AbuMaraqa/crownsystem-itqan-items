@@ -305,8 +305,8 @@ class ProductPagesTest extends TestCase
         $this->assertSame('W-1', $product->barcode);
         $this->assertSame('10.00', $product->base_price);
         $this->assertSame($user->id, (int) $product->created_by);
-        // الرقم والرابط يُصنعان عند الخلو: الرقم بعد رقم فئته وتسلسل، كما في النظام القديم.
-        $this->assertSame($category->fresh()->code.'001', $product->sku);
+        // الرقم والرابط يُصنعان عند الخلو: الرقم رقم تصنيفه وبعده اربع خانات (ItemCode).
+        $this->assertSame($category->fresh()->code.'0001', $product->sku);
         $this->assertNotSame('', $product->slug);
         $this->assertSame([$category->id], $product->categories()->pluck((new Category)->getTable().'.id')->all());
         $this->assertSame(1, $product->tags()->count());

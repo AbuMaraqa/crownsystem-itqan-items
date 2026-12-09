@@ -90,12 +90,16 @@ class CategoryController extends Controller
     {
         $data = $request->validated();
 
-        $this->categoryService->create(
-            $this->attributes($data),
-            Translations::fromForm($data, app()->getLocale(), self::TRANSLATED),
-            $request->file('image'),
-            $request->user()->id,
-        );
+        try {
+            $this->categoryService->create(
+                $this->attributes($data),
+                Translations::fromForm($data, app()->getLocale(), self::TRANSLATED),
+                $request->file('image'),
+                $request->user()->id,
+            );
+        } catch (DomainException $exception) {
+            return back()->withInput()->with('error', $exception->getMessage());
+        }
 
         return to_route('categories.index')->with('success', __('Category created successfully'));
     }
@@ -108,12 +112,16 @@ class CategoryController extends Controller
     {
         $data = $request->validated();
 
-        $category = $this->categoryService->create(
-            $this->attributes($data),
-            Translations::fromForm($data, app()->getLocale(), self::TRANSLATED),
-            $request->file('image'),
-            $request->user()->id,
-        );
+        try {
+            $category = $this->categoryService->create(
+                $this->attributes($data),
+                Translations::fromForm($data, app()->getLocale(), self::TRANSLATED),
+                $request->file('image'),
+                $request->user()->id,
+            );
+        } catch (DomainException $exception) {
+            return response()->json(['message' => $exception->getMessage(), 'errors' => ['name' => [$exception->getMessage()]]], 422);
+        }
 
         return response()->json(['value' => (int) $category->id, 'label' => (string) $category->name], 201);
     }

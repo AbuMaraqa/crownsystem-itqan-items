@@ -13,13 +13,13 @@ use Modules\Items\Enums\ProductStatus;
 use Modules\Items\Services\LegacyBarcodeWriter;
 use Modules\Items\Services\LegacyEnglishNameWriter;
 use Modules\Items\Services\LegacyUnitResolver;
+use Modules\Items\Support\ColourlessGroup;
+use Modules\Items\Support\ItemCode;
 use Modules\Items\Support\Itqan\CategoryMapEntry;
 use Modules\Items\Support\Itqan\CategoryMapFile;
 use Modules\Items\Support\Itqan\CategoryMapProposer;
 use Modules\Items\Support\Itqan\ItqanCategoryNodes;
 use Modules\Items\Support\Itqan\ItqanNames;
-use Modules\Items\Support\ColourlessGroup;
-use Modules\Items\Support\ItemCode;
 use Modules\Items\Support\LegacyItemFields;
 use RuntimeException;
 
@@ -30,28 +30,22 @@ use RuntimeException;
  *   (R-1). بلا باركود يبقى مسار التصنيف في المفتاح، فلا تُدمج أصناف عامة الاسم من تصنيفات
  *   مختلفة. تصنيفه أكثر تصنيف «سيستم» تكراراً بين أوراقه، والا «ألمنيوم».
  * - الابن (المتغيّر): واحد لكل (اب × مجموعة سعر) (R-3)، يحمل category_finish_id ولونه (R-2)،
- *   ورقمه رقم إتقان، ولا يحمل الباركود (R-11). يُنشأ فقط للورقة المستخدمة (او كل الألوان للعيّنة)؛
- *   الورقة التي لا ابن لها تُربط بالاب.
+ *   ورقمه رقم الاب ثم رقم لون التصنيف (ItemCode::colour)، ورقم إتقان باركود إضافي له، ولا يحمل
+ *   الباركود الرئيسي (R-11). يُنشأ فقط للورقة المستخدمة (او كل الألوان للعيّنة)؛ الورقة التي لا
+ *   ابن لها تُربط بالاب.
  * - مرآة المتجر: لكل لون قيمة في سمة «اللون»، ولكل ابن صف في product_attribute_value (R-6).
  * - التعارضات: اسم واحد بباركود او وزن مختلف، وباركود ووزن واحد بأسماء مختلفة (R-9)؛ لا دمج صامت.
  * - كل ورقة قديمة: ربط في legacy_links، او سطر في items-skipped.csv مع سببه.
  * - إعادة التشغيل تحدّث بالمفاتيح الطبيعية ولا تكرر، وتعطّل ما خرج من الخطة (R-10) الا في النقل الجزئي.
  *
- * رموز التصنيفات الجديدة تبدأ بعد اكبر رقم جذر في إتقان (R-12)، فلا تتصادم رموز الاباء مع
- * أرقام إتقان التي يحملها الأبناء.
+ * رموز التصنيفات الجديدة تبدأ بعد اكبر رقم جذر في إتقان (R-12). كل الأرقام بقواعد ItemCode
+ * (الجذر 5 خانات، الفرعي +3، الاب +4، الابن رقم الاب ثم رقم لون التصنيف).
  */
 class CatalogImporter
 {
     public const CATEGORY_LINKS = 'catalog-categories';
 
     private const BATCH = 500;
-
-    private const ROOT_DIGITS = 5;
-
-    private const CHILD_CATEGORY_DIGITS = 3;
-
-    /** المقاطع في الماركة الواحدة قد تتجاوز 999، فرقم الاب اربع خانات بعد رمز التصنيف. */
-    private const PARENT_DIGITS = 4;
 
     private const LOCALE = 'ar';
 
@@ -366,7 +360,7 @@ class CatalogImporter
     /**
      * @param  array<string, CategoryMapEntry>  $map
      * @param  array<string, int|bool|string>  $report
-     * @return array<string, int>  مسار التصنيف => معرّفه
+     * @return array<string, int> مسار التصنيف => معرّفه
      */
     private function writeCategories(array $map, array &$report): array
     {
@@ -399,8 +393,8 @@ class CatalogImporter
 
             if (! isset($ids[$path])) {
                 $code = $parentId === null
-                    ? str_pad((string) $nextRoot++, self::ROOT_DIGITS, '0', STR_PAD_LEFT)
-                    : $this->nextCode((string) $codes[$parentId], self::CHILD_CATEGORY_DIGITS, $childCounters, $this->table('categories'), 'code');
+                    ? str_pad((string) $nextRoot++, ItemCode::ROOT_DIGITS, '0', STR_PAD_LEFT)
+                    : $this->nextCode((string) $codes[$parentId], ItemCode::CHILD_DIGITS, $childCounters);
 
                 $ids[$path] = (int) DB::table($this->table('categories'))->insertGetId([
                     'slug' => 'cat-'.$code,
@@ -446,13 +440,13 @@ class CatalogImporter
         $max = $this->codeFloor;
         foreach (array_keys($map) as $code) {
             $code = (string) $code;
-            if (strlen($code) === self::ROOT_DIGITS && ctype_digit($code)) {
+            if (strlen($code) === ItemCode::ROOT_DIGITS && ctype_digit($code)) {
                 $max = max($max, (int) $code);
             }
         }
 
         foreach (DB::table($this->table('categories'))->whereNull('parent_id')->pluck('code') as $code) {
-            if (strlen((string) $code) === self::ROOT_DIGITS && ctype_digit((string) $code)) {
+            if (strlen((string) $code) === ItemCode::ROOT_DIGITS && ctype_digit((string) $code)) {
                 $max = max($max, (int) $code);
             }
         }
@@ -461,31 +455,17 @@ class CatalogImporter
     }
 
     /**
-     * الرمز التالي تحت رمز اب: الرمز ثم تسلسل بعدد خانات ثابت، بعد اكبر تسلسل مستخدم.
+     * الرمز التالي تحت رمز اب بقواعد ItemCode: آخر تسلسل مستخدم في التصنيفات والأصناف يُقرأ مرة
+     * واحدة، ثم يزيد في الذاكرة طوال النقل.
      *
      * @param  array<string, int>  $counters
      */
-    private function nextCode(string $prefix, int $digits, array &$counters, string $table, string $column): string
+    private function nextCode(string $prefix, int $digits, array &$counters): string
     {
-        $counterKey = $table.'|'.$prefix.'|'.$digits;
+        $counterKey = $prefix.'|'.$digits;
+        $counters[$counterKey] ??= ItemCode::lastSequence($prefix, $digits);
 
-        if (! isset($counters[$counterKey])) {
-            $length = strlen($prefix) + $digits;
-            $counters[$counterKey] = DB::table($table)
-                ->where($column, 'like', $prefix.'%')
-                ->pluck($column)
-                ->filter(fn ($value): bool => strlen((string) $value) === $length && ctype_digit(substr((string) $value, -$digits)))
-                ->map(fn ($value): int => (int) substr((string) $value, -$digits))
-                ->max() ?? 0;
-        }
-
-        $next = ++$counters[$counterKey];
-
-        if ($next >= 10 ** $digits) {
-            throw new RuntimeException("No free code left under {$prefix} ({$digits} digits).");
-        }
-
-        return $prefix.str_pad((string) $next, $digits, '0', STR_PAD_LEFT);
+        return ItemCode::sequence($prefix, ++$counters[$counterKey], $digits) ?? throw ItemCode::full($prefix);
     }
 
     /**
@@ -493,7 +473,7 @@ class CatalogImporter
      *
      * @param  array<string, CategoryMapEntry>  $map
      * @param  array<string, int|bool|string>  $report
-     * @return array<string, int>  اسم اللون => معرّفه، و'' => «بلا لون»
+     * @return array<string, int> اسم اللون => معرّفه، و'' => «بلا لون»
      */
     private function writeFinishes(array $map, array &$report): array
     {
@@ -571,7 +551,7 @@ class CatalogImporter
      * @param  array<string, int>  $categoryIds
      * @param  array<string, int>  $finishIds
      * @param  array<string, int|bool|string>  $report
-     * @return array<string, int>  رقم العقدة القديمة => مجموعة السعر
+     * @return array<string, int> رقم العقدة القديمة => مجموعة السعر
      */
     private function writeCategoryFinishes(array $map, array $categoryIds, array $finishIds, array &$report): array
     {
@@ -610,6 +590,9 @@ class CatalogImporter
             }
         }
 
+        // لون التصنيف بلا رقم (جديد أو من نقل سابق) يأخذ رقمه في تصنيفه، ويرتفع آخر رقم للتصنيف.
+        ItemCode::numberColours(array_values(array_unique($links)));
+
         $this->links->remember('items', CategoryFinish::class, $links);
 
         return $links;
@@ -621,7 +604,7 @@ class CatalogImporter
      * @param  array<string, int>  $nodeGroups
      * @param  array<string, int>  $finishIds
      * @param  array<string, int|bool|string>  $report
-     * @return array<string, array<string, mixed>>  مفتاح المجموعة => الصنف الاب (id، slug، sku، الاسم، التصنيف)
+     * @return array<string, array<string, mixed>> مفتاح المجموعة => الصنف الاب (id، slug، sku، الاسم، التصنيف)
      */
     private function writeParents(array $groups, array $categoryIds, array $nodeGroups, array $finishIds, array &$report): array
     {
@@ -641,7 +624,7 @@ class CatalogImporter
         foreach ($groups as $key => $group) {
             $categoryId = $categoryIds[$group['path']];
             $sku = $existing[$slugs[$key]]['sku']
-                ?? $this->nextCode((string) $categoryCodes[$categoryId], self::PARENT_DIGITS, $counters, $table, 'sku');
+                ?? $this->nextCode((string) $categoryCodes[$categoryId], ItemCode::ITEM_DIGITS, $counters);
 
             if (! isset($existing[$slugs[$key]])) {
                 $report['parents_created']++;
@@ -685,7 +668,7 @@ class CatalogImporter
      * @param  array<string, int>  $finishIds
      * @param  array<string, true>  $usedLegacyIds
      * @param  array<string, int|bool|string>  $report
-     * @return array{0: array<string, int>, 1: array<int, string>}  رقم الورقة القديمة => الصنف (الابن او الاب)، وslugs الأبناء
+     * @return array{0: array<string, int>, 1: array<int, string>} رقم الورقة القديمة => الصنف (الابن او الاب)، وslugs الأبناء
      */
     private function writeChildren(array $groups, array $parents, array $nodeGroups, array $finishIds, array $usedLegacyIds, bool $allFinishes, array &$report): array
     {
@@ -693,6 +676,16 @@ class CatalogImporter
         $rows = [];
         $children = [];
         $targets = [];
+        $legacyIds = [];
+        $numbers = $this->colourNumbers(array_values(array_unique($nodeGroups)));
+        $childSlugs = [];
+        foreach ($groups as $group) {
+            foreach ($group['leaves'] as $leaf) {
+                $childSlugs[] = self::CHILD_SLUG.$leaf['id'];
+            }
+        }
+        $existingChildren = $this->productsBySlug($childSlugs);
+        $assigned = [];
 
         foreach ($groups as $key => $group) {
             $parent = $parents[$key];
@@ -716,7 +709,10 @@ class CatalogImporter
                 $slug = self::CHILD_SLUG.$leaf['id'];
                 $byPriceGroup[$priceGroup] = $slug;
                 $targets[$leaf['id']] = ['child' => $slug];
-                $rows[] = $this->productRow($slug, $leaf['id'], $group, $parent['id'], $finishIds[$leaf['finish']], $priceGroup, null, $now, $leaf['seller']);
+                $sku = $existingChildren[$slug]['sku'] ?? $this->childSku($parent, $numbers[$priceGroup], $slug, $assigned);
+                $assigned[$sku] = true;
+                $legacyIds[$slug] = (string) $leaf['id'];
+                $rows[] = $this->productRow($slug, $sku, $group, $parent['id'], $finishIds[$leaf['finish']], $priceGroup, null, $now, $leaf['seller']);
                 $children[$slug] = [
                     'name' => $parent['name'].' - '.self::variantLabel($leaf, $group['path']),
                     'category_id' => $parent['category_id'],
@@ -737,11 +733,58 @@ class CatalogImporter
         $this->writeNamesAndCategories($named);
         $this->mirrorChildren(array_map(fn (string $slug): array => [$ids[$slug]['id'], $children[$slug]['finish_id']], array_keys($children)));
 
+        // رقم إتقان القديم يبقى باركوداً إضافياً للابن، فيُقرأ ويُبحث به كما كان.
+        $legacyBarcodes = [];
+        foreach ($legacyIds as $slug => $legacyId) {
+            $legacyBarcodes[$ids[$slug]['id']][] = ['barcode' => $legacyId, 'pack_quantity' => '1.000000', 'is_prefix' => false, 'sort_order' => ItemCode::OLD_NUMBER_BARCODE_ORDER];
+        }
+        $this->barcodes->insert($this->barcodes->plan($legacyBarcodes));
+
         $resolved = array_map(fn (array $target): int => isset($target['child'])
             ? $ids[$target['child']]['id']
             : $parents[$target['parent']]['id'], $targets);
 
         return [$resolved, array_keys($children)];
+    }
+
+    /**
+     * رقم ولون التصنيف لكل لون تصنيف: [category_id، number، رمز التصنيف].
+     *
+     * @param  array<int, int>  $groupIds
+     * @return array<int, array{category_id: int, number: int, code: string}>
+     */
+    private function colourNumbers(array $groupIds): array
+    {
+        $groups = $this->table('category_finishes');
+        $categories = $this->table('categories');
+        $found = [];
+
+        foreach (array_chunk($groupIds, 1000) as $chunk) {
+            DB::table($groups)
+                ->join($categories, $categories.'.id', '=', $groups.'.category_id')
+                ->whereIn($groups.'.id', $chunk)
+                ->get([$groups.'.id', $groups.'.category_id', $groups.'.number', $categories.'.code'])
+                ->each(function (object $row) use (&$found): void {
+                    $found[(int) $row->id] = ['category_id' => (int) $row->category_id, 'number' => (int) $row->number, 'code' => (string) $row->code];
+                });
+        }
+
+        return $found;
+    }
+
+    /**
+     * رقم ابن جديد: رقم الاب ثم رقم لون التصنيف (ItemCode::colour)، ولاحقة اذا حمله صنف آخر.
+     *
+     * @param  array<string, mixed>  $parent
+     * @param  array{category_id: int, number: int, code: string}  $colour
+     * @param  array<string, true>  $assigned  أرقام أُعطيت في هذا النقل
+     */
+    private function childSku(array $parent, array $colour, string $slug, array $assigned): string
+    {
+        $sku = ItemCode::colour((string) $parent['sku'], $colour['number'], $colour['code'], $colour['category_id'] === (int) $parent['category_id']);
+
+        return ItemCode::unique($sku, taken: fn (string $candidate): bool => isset($assigned[$candidate])
+            || DB::table($this->table('products'))->where('sku', $candidate)->where('slug', '!=', $slug)->exists());
     }
 
     /**

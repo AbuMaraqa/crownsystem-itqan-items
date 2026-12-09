@@ -169,7 +169,7 @@ class ItemTreeService
         $this->assertTargetAcceptsChildren($target);
 
         return DB::transaction(function () use ($product, $target): Product {
-            $product->sku = $this->nextCode($target->code);
+            $product->sku = ItemCode::itemOrFail((string) $target->code);
             $product->save();
             $product->categories()->sync([$target->id]);
 
@@ -197,7 +197,7 @@ class ItemTreeService
         }
 
         return DB::transaction(function () use ($category, $target): Category {
-            $code = $target ? $this->nextCode($target->code) : ItemCode::nextRoot();
+            $code = $target ? ItemCode::childOrFail((string) $target->code) : ItemCode::nextRoot();
 
             $category->parent_id = $target?->id;
             $changed = [];
@@ -274,7 +274,7 @@ class ItemTreeService
     }
 
     /**
-     * رقم جديد للتصنيف ولكل ما تحته. أصناف الألوان تبقى بأرقامها، فهي مربوطة بصنفها.
+     * رقم جديد للتصنيف ولكل ما تحته. أصناف الألوان تتبع رقم صنفها (Product::updated).
      *
      * @param  array<int, int>  $changed  الاصناف التي تغيّر رقمها، لتحديث فهرس البحث
      */
@@ -287,7 +287,7 @@ class ItemTreeService
             ->where('parent_id', $category->id)
             ->orderBy('code')
             ->get()
-            ->each(fn (Category $child) => $this->recodeCategory($child, $this->nextCode($code), $changed));
+            ->each(fn (Category $child) => $this->recodeCategory($child, ItemCode::childOrFail($code), $changed));
 
         Product::query()
             ->whereNull('parent_id')
@@ -295,9 +295,10 @@ class ItemTreeService
             ->orderBy('sku')
             ->get()
             ->each(function (Product $product) use ($code, &$changed): void {
-                $product->sku = $this->nextCode($code);
+                $product->sku = ItemCode::itemOrFail($code);
                 $product->save();
                 $changed[] = (int) $product->id;
+                array_push($changed, ...Product::withTrashed()->where('parent_id', $product->id)->pluck('id')->map(fn ($id): int => (int) $id)->all());
             });
     }
 
@@ -321,11 +322,5 @@ class ItemTreeService
         }
 
         return false;
-    }
-
-    private function nextCode(string $parentCode): string
-    {
-        return ItemCode::nextChild($parentCode)
-            ?? throw new DomainException(__('No more items can be added to this category because it is full.'));
     }
 }

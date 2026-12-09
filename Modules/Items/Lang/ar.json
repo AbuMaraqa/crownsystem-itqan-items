@@ -512,7 +512,7 @@
     "A category cannot be moved into itself or one of its subcategories.": "لا يُنقل التصنيف إلى نفسه أو إلى أحد فروعه.",
     "The item is already in this category.": "الصنف موجود في هذا التصنيف.",
     "The destination category has no number.": "التصنيف الوجهة بلا رقم.",
-    "No more items can be added to this category because it is full.": "لا يمكن إضافة أصناف أخرى إلى هذا التصنيف لأنه ممتلئ.",
+    "Category :code is full: no free number is left under it.": "التصنيف :code ممتلئ: لم يبقَ تحته رقم متاح.",
     "Apply to the same profile in other colors": "تطبيق على نفس المقطع في الألوان الأخرى",
     "Weight per meter, length and name are applied to the items you tick.": "يُطبَّق وزن المتر والطول والاسم على ما تحدده فقط.",
     "Add Option": "إضافة خيار",
