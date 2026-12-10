@@ -10,6 +10,7 @@ use Illuminate\Http\RedirectResponse;
 use Inertia\Inertia;
 use Inertia\Response;
 use Modules\Accounting\Entities\Cheque;
+use Modules\Accounting\Enums\CashAccountKind;
 use Modules\Accounting\Enums\ChequeDirection;
 use Modules\Accounting\Enums\ChequeStatus;
 use Modules\Accounting\Http\Requests\Admin\ChequeRequest;
@@ -18,10 +19,10 @@ use Modules\Accounting\Services\ChequeService;
 use Modules\Accounting\Support\Number;
 use Modules\Accounting\Support\SelectOptions;
 use Modules\Accounting\Support\StatusBadge;
-use Modules\Core\Support\UserCellData;
 use Modules\Core\Support\AdminFilter;
 use Modules\Core\Support\AdminTable;
 use Modules\Core\Support\RecordInfo;
+use Modules\Core\Support\UserCellData;
 use Spatie\QueryBuilder\AllowedFilter;
 
 /**
@@ -75,7 +76,7 @@ class ChequeController extends Controller
             'statuses' => SelectOptions::from(ChequeStatus::options()),
             'directions' => SelectOptions::from(ChequeDirection::options()),
             'currencies' => SelectOptions::currencies(),
-            'bankAccounts' => SelectOptions::accounts(true),
+            'bankAccounts' => SelectOptions::cashAccounts(CashAccountKind::BANK),
         ]);
     }
 

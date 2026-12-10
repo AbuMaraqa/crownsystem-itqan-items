@@ -2,10 +2,8 @@
 
 namespace Modules\Items\Transformers\V1;
 
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
-use Modules\Items\Entities\ProductTranslation;
 use Modules\Items\Support\ProductSearch;
 use Spatie\QueryBuilder\AllowedFilter;
 use Spatie\QueryBuilder\AllowedInclude;
@@ -34,6 +32,7 @@ class ProductResource extends JsonResource
         }
 
         $allOffers = $directOffers->merge($categoryOffers)->unique('id');
+
         return [
             'id' => $this->id,
             'name' => $this->name,
@@ -46,7 +45,6 @@ class ProductResource extends JsonResource
             'base_price' => $this->base_price,
             'sale_price' => $this->sale_price,
             'price' => $this->price,
-            'cost_price' => $this->cost_price,
             'wholesale_price' => $this->wholesale_price,
             'stock_quantity' => $this->stock_quantity,
             'manage_stock' => $this->manage_stock,
@@ -74,12 +72,12 @@ class ProductResource extends JsonResource
             'is_active' => $this->is_active,
             'categories' => CategoryResource::collection($this->whenLoaded('categories')),
             'image' => $this->whenLoaded('media', fn () => $this->image),
-            'gallery'   => $this->whenLoaded('media', fn () => $this->getGalleryAttribute()),
+            'gallery' => $this->whenLoaded('media', fn () => $this->getGalleryAttribute()),
             'is_variable' => $isVariable,
             'variations' => ProductVariationResource::collection($this->whenLoaded('variations')),
             'addons' => AddonResource::collection($this->whenLoaded('addons')),
             'offers' => OfferResource::collection($allOffers),
-            'translations' => $this->whenLoaded('translations')
+            'translations' => $this->whenLoaded('translations'),
         ];
     }
 
@@ -88,7 +86,8 @@ class ProductResource extends JsonResource
         // ... (هذه الدالة صحيحة كما هي، لا تغيير) ...
         return [
             'id', 'slug', 'barcode', 'sku', 'discount', 'base_price', 'sale_price',
-            'cost_price', 'wholesale_price', 'stock_quantity', 'manage_stock',
+            // التكلفة لا تُكشف في الواجهة العامة (IAS 2 - بيانات داخلية).
+            'wholesale_price', 'stock_quantity', 'manage_stock',
             'low_stock_threshold', 'stock_status', 'allow_backorder',
             'max_quantity_per_order', 'discount_type', 'discount_value',
             'discount_start_date', 'discount_end_date', 'min_quantity_discount',
@@ -105,7 +104,7 @@ class ProductResource extends JsonResource
     private static function getBranchIdsFromFilter(): array
     {
         $branchFilter = request()->input('filter.branches');
-        if (!$branchFilter) {
+        if (! $branchFilter) {
             return [];
         }
         $branchIds = is_array($branchFilter) ? $branchFilter : explode(',', $branchFilter);
@@ -114,11 +113,10 @@ class ProductResource extends JsonResource
         return array_map('intval', array_filter($branchIds));
     }
 
-
     public static function allowedFilters(): array
     {
         return [
-            AllowedFilter::callback('name', function ($query, $value){
+            AllowedFilter::callback('name', function ($query, $value) {
                 ProductSearch::apply($query, (string) $value);
             }),
             // ... (كل الفلاتر الأخرى) ...
@@ -164,7 +162,7 @@ class ProductResource extends JsonResource
                     // نستخدم اسم الجدول الصحيح 'branch_branches.id' لتجنب أخطاء SQL
                     $b->whereIn('branch_branches.id', $branchIds);
                 });
-            })
+            }),
         ];
     }
 
@@ -178,7 +176,7 @@ class ProductResource extends JsonResource
                 if (is_bool($directionOrDescending)) {
                     $dir = $directionOrDescending ? 'desc' : 'asc';
                 } else {
-                    $d = strtolower((string)$directionOrDescending);
+                    $d = strtolower((string) $directionOrDescending);
                     $dir = in_array($d, ['asc', 'desc'], true) ? $d : 'asc';
                 }
                 $query->orderByTranslation('name', $dir);
@@ -189,6 +187,7 @@ class ProductResource extends JsonResource
     public static function allowedIncludes(): array
     {
         $branchIds = self::getBranchIdsFromFilter();
+
         return [
             'media',
             AllowedInclude::callback('categories', function ($query) {
@@ -211,23 +210,23 @@ class ProductResource extends JsonResource
                 ]);
             }),
             AllowedInclude::callback('branchProducts', function ($query) use ($branchIds) {
-                if (!empty($branchIds)) {
+                if (! empty($branchIds)) {
                     $query->whereIn('branch_id', $branchIds);
                 }
             }),
             AllowedInclude::callback('activeOffers', function ($query) use ($branchIds) {
                 $query->with(['media', 'translations']);
 
-                if (!empty($branchIds)) {
+                if (! empty($branchIds)) {
                     $query->whereIn('branch_id', $branchIds);
                 }
             }),
             AllowedInclude::callback('categories.offers', function ($query) use ($branchIds) {
                 $query->with(['media', 'translations']);
 
-                if (!empty($branchIds)) {
+                if (! empty($branchIds)) {
                     $query->where('is_active', true) // (اختياري: التأكد أن عرض القسم فعال)
-                    ->whereIn('branch_id', $branchIds);
+                        ->whereIn('branch_id', $branchIds);
                 }
             }),
         ];

@@ -248,7 +248,7 @@ class LedgerReportsTest extends TestCase
         } catch (DomainException) {
         }
 
-        app(FiscalYearService::class)->reopen($this->lastYear);
+        app(FiscalYearService::class)->reopen($this->lastYear, 'Correct the closing entry');
         app(PeriodClosingVoucherService::class)->cancel($voucher);
         $this->assertSame(600.0, $reports->balanceSheet('2026-01-31')['unclosed_profit']);
         // قيد عكس الاقفال لا يدخل قائمة الدخل كما لا يدخلها قيد الاقفال نفسه.

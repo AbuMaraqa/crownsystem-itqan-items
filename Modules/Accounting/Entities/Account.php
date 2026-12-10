@@ -13,7 +13,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Collection;
 use Modules\Accounting\Enums\AccountType;
+use Modules\Accounting\Enums\CashAccountKind;
 use Modules\Accounting\Enums\NormalBalance;
+use Modules\Accounting\Support\AccountFlags;
 use Modules\Core\Entities\User;
 use Spatie\Activitylog\LogOptions;
 use Spatie\Activitylog\Traits\LogsActivity;
@@ -42,6 +44,8 @@ class Account extends Model implements TranslatableContract
         'sort_order',
         'is_postable',
         'is_active',
+        'is_control',
+        'cash_kind',
         'created_by',
         'user_id',
     ];
@@ -53,13 +57,15 @@ class Account extends Model implements TranslatableContract
         'sort_order' => 'integer',
         'is_postable' => 'boolean',
         'is_active' => 'boolean',
+        'is_control' => 'boolean',
+        'cash_kind' => CashAccountKind::class,
     ];
 
     public function __construct(array $attributes = [])
     {
         parent::__construct($attributes);
 
-        $this->setTable(config('accounting.table_prefix') . 'accounts');
+        $this->setTable(config('accounting.table_prefix').'accounts');
     }
 
     protected static function booted(): void
@@ -76,6 +82,12 @@ class Account extends Model implements TranslatableContract
             $parent = $account->parent_id ? static::query()->find($account->parent_id) : null;
             $account->level = $parent ? $parent->level + 1 : 1;
             $account->normal_balance = $account->normal_balance ?: static::normalBalanceForType($account->type);
+
+            // الحساب الجديد يرث علامتي ابيه: فرع الذمم رقابي، وفرع البنك بنك (AccountFlags).
+            if (! $account->exists && $parent && AccountFlags::ready()) {
+                $account->is_control = $account->is_control || $parent->is_control;
+                $account->cash_kind ??= $parent->cash_kind;
+            }
 
             $account->assertStructureRules($parent);
         });
@@ -123,7 +135,7 @@ class Account extends Model implements TranslatableContract
             ->logOnly($this->getFillable())
             ->logOnlyDirty()
             ->dontSubmitEmptyLogs()
-            ->setDescriptionForEvent(fn(string $eventName) => "This model has been {$eventName} and value ")
+            ->setDescriptionForEvent(fn (string $eventName) => "This model has been {$eventName} and value ")
             ->useLogName(class_basename($this));
     }
 
@@ -243,14 +255,14 @@ class Account extends Model implements TranslatableContract
         }
 
         return (int) $candidate->id === (int) $this->id
-            || str_contains((string) $candidate->path, '/' . $this->id . '/');
+            || str_contains((string) $candidate->path, '/'.$this->id.'/');
     }
 
     public function refreshHierarchy(): void
     {
         $parent = $this->parent_id ? static::query()->find($this->parent_id) : null;
         $level = $parent ? $parent->level + 1 : 1;
-        $path = ($parent?->path ?: '/') . $this->id . '/';
+        $path = ($parent?->path ?: '/').$this->id.'/';
 
         if ($this->level !== $level || $this->path !== $path) {
             $this->forceFill([
@@ -276,7 +288,7 @@ class Account extends Model implements TranslatableContract
             ->orderBy('code')
             ->get();
 
-        $childrenByParent = $accounts->groupBy(fn(Account $account) => (int) ($account->parent_id ?: 0));
+        $childrenByParent = $accounts->groupBy(fn (Account $account) => (int) ($account->parent_id ?: 0));
 
         return static::mapTreeLevel($childrenByParent, 0);
     }
@@ -286,11 +298,11 @@ class Account extends Model implements TranslatableContract
         return [
             'id' => $account->id,
             'code' => $account->code,
-            'label' => trim($account->code . ' - ' . $account->name),
+            'label' => trim($account->code.' - '.$account->name),
             'type' => $account->type?->value(),
             'is_postable' => $account->is_postable,
             'children' => $account->childrenRecursive
-                ->map(fn(Account $child) => static::mapToTree($child))
+                ->map(fn (Account $child) => static::mapToTree($child))
                 ->values()
                 ->toArray(),
         ];
@@ -300,7 +312,7 @@ class Account extends Model implements TranslatableContract
     {
         return $childrenByParent->get($parentId, collect())
             ->sortBy('code', SORT_NATURAL)
-            ->map(fn(Account $account) => static::mapFlatAccountToTree($account, $childrenByParent))
+            ->map(fn (Account $account) => static::mapFlatAccountToTree($account, $childrenByParent))
             ->values()
             ->toArray();
     }
@@ -310,7 +322,7 @@ class Account extends Model implements TranslatableContract
         return [
             'id' => $account->id,
             'code' => $account->code,
-            'label' => trim($account->code . ' - ' . $account->name),
+            'label' => trim($account->code.' - '.$account->name),
             'type' => $account->type?->value(),
             'is_postable' => $account->is_postable,
             'children' => static::mapTreeLevel($childrenByParent, (int) $account->id),
@@ -326,8 +338,8 @@ class Account extends Model implements TranslatableContract
         }
 
         return $query->get()
-            ->mapWithKeys(fn(Account $account) => [
-                $account->id => str_repeat('-- ', max($account->level - 1, 0)) . $account->code . ' - ' . $account->name,
+            ->mapWithKeys(fn (Account $account) => [
+                $account->id => str_repeat('-- ', max($account->level - 1, 0)).$account->code.' - '.$account->name,
             ])
             ->toArray();
     }

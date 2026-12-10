@@ -568,5 +568,7 @@
     "The prefix may contain only English letters and digits.": "يجب أن تتكوّن البادئة من حروف إنجليزية وأرقام فقط.",
     "Document Numbering Management": "إدارة ترقيم المستندات",
     "Document Numbering View List": "عرض إعدادات الترقيم",
-    "Document Numbering Update": "تعديل إعدادات الترقيم"
+    "Document Numbering Update": "تعديل إعدادات الترقيم",
+    "You cannot change your own roles.": "لا يمكنك تغيير أدوارك بنفسك.",
+    "This user cannot be deleted: they appear in journal entries, documents or branches, and that history must stay intact.": "لا يمكن حذف هذا المستخدم لأنه مرتبط بقيود أو مستندات أو فروع، ويجب أن يبقى هذا السجل كاملاً."
 }

@@ -314,7 +314,7 @@ class LedgerPagesTest extends TestCase
         $this->assertSame(AccountingPeriodStatus::CLOSED, $this->lastYear->refresh()->status);
         $this->assertSame(0, $this->lastYear->periods()->where('status', AccountingPeriodStatus::OPEN->value())->count());
 
-        $this->post(route('accounting.fiscal-years.reopen', $this->lastYear->id))->assertSessionHas('success');
+        $this->post(route('accounting.fiscal-years.reopen', $this->lastYear->id), ['reason' => 'Late supplier invoice'])->assertSessionHas('success');
         $this->assertSame(AccountingPeriodStatus::OPEN, $this->lastYear->refresh()->status);
     }
 
@@ -338,7 +338,7 @@ class LedgerPagesTest extends TestCase
         $this->post(route('accounting.fiscal-years.periods.close', $period->id))->assertSessionHas('success');
         $this->assertSame(AccountingPeriodStatus::CLOSED, $period->refresh()->status);
 
-        $this->post(route('accounting.fiscal-years.periods.reopen', $period->id))->assertSessionHas('success');
+        $this->post(route('accounting.fiscal-years.periods.reopen', $period->id), ['reason' => 'Late supplier invoice'])->assertSessionHas('success');
         $this->assertSame(AccountingPeriodStatus::OPEN, $period->refresh()->status);
     }
 
@@ -364,7 +364,7 @@ class LedgerPagesTest extends TestCase
             ->assertSessionHas('error', __('Reopen the fiscal year before cancelling its closing voucher.'));
         $this->assertSame(PeriodClosingVoucherStatus::POSTED, $voucher->refresh()->status);
 
-        $this->post(route('accounting.fiscal-years.reopen', $this->lastYear->id));
+        $this->post(route('accounting.fiscal-years.reopen', $this->lastYear->id), ['reason' => 'Correct the closing entry'])->assertSessionHas('success');
         $this->post(route('accounting.period-closing-vouchers.cancel', $voucher->id))->assertSessionHas('success');
         $this->assertSame(PeriodClosingVoucherStatus::CANCELLED, $voucher->refresh()->status);
 

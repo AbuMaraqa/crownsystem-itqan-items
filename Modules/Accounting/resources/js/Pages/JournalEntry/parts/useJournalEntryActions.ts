@@ -1,6 +1,6 @@
 import { router } from '@inertiajs/vue3';
 
-import { confirm } from '@/lib/confirm';
+import { confirm, confirmWithReason } from '@/lib/confirm';
 import { t } from '@/lib/i18n';
 import { route } from '@/lib/route';
 
@@ -15,8 +15,10 @@ export function useJournalEntryActions() {
     }
 
     async function voidEntry(id: number, number: string): Promise<void> {
-        if (await confirm({ title: t('Void'), description: number, confirmLabel: t('Void') })) {
-            router.post(route('accounting.journal-entries.void', id), {}, { preserveScroll: true });
+        const reason = await confirmWithReason({ title: t('Void'), description: number, confirmLabel: t('Void'), reason: { label: t('Void reason (optional)') } });
+
+        if (reason !== null) {
+            router.post(route('accounting.journal-entries.void', id), { reason: reason || null }, { preserveScroll: true });
         }
     }
 

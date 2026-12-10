@@ -5,12 +5,14 @@ namespace Modules\Core\Services;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use Modules\Accounting\Entities\Account;
 use Modules\Accounting\Services\AccountService;
 use Modules\Core\Entities\User;
 use Modules\Core\Enums\UserRole;
 use Modules\Core\Repositories\Contracts\RoleRepositoryInterface;
 use Modules\Core\Repositories\Contracts\UserRepositoryInterface;
 use Modules\Core\Support\SafeDelete;
+use Modules\Core\Support\UserHistory;
 
 /**
  * اضافة المستخدمين وتعديلهم وحذفهم. كل حفظ يزامن الادوار وحساب المستخدم في دليل الحسابات
@@ -67,6 +69,11 @@ class UserService
     {
         $roleNames = $this->roleNames($data['roles'], $actor);
 
+        // فصل المهام: لا يمنح المستخدم نفسه دوراً ولا ينزعه عنها؛ يفعل ذلك مستخدم آخر.
+        if ($user->is($actor) && $this->sameRoles($user->getRoleNames()->all(), $roleNames) === false) {
+            throw ValidationException::withMessages(['roles' => __('You cannot change your own roles.')]);
+        }
+
         if (! in_array(UserRole::SUPER_ADMIN->value, $roleNames, true) && $this->isLastSuperAdmin($user)) {
             throw ValidationException::withMessages(['roles' => __('The system must keep at least one Super Admin.')]);
         }
@@ -82,6 +89,9 @@ class UserService
     }
 
     /**
+     * المستخدم الذي له اثر في الدفاتر او المستندات او الفروع لا يُحذف (يبقى الطرف والمرحِّل
+     * على كل مستند). من لا اثر له يُحذف مع حسابه الفارغ في دليل الحسابات.
+     *
      * @throws DomainException حين يجب ان يبقى المستخدم
      */
     public function delete(User $user, User $actor): void
@@ -94,9 +104,34 @@ class UserService
             throw new DomainException(__('The system must keep at least one Super Admin.'));
         }
 
-        if (! SafeDelete::attempt(fn () => DB::transaction(fn () => $this->users->delete($user)))) {
+        if (UserHistory::exists($user)) {
+            throw new DomainException(__('This user cannot be deleted: they appear in journal entries, documents or branches, and that history must stay intact.'));
+        }
+
+        $deleted = SafeDelete::attempt(fn () => DB::transaction(function () use ($user): void {
+            Account::withTrashed()->where('user_id', $user->id)->get()->each(function (Account $account): void {
+                $account->translations()->delete();
+                $account->forceDelete();
+            });
+
+            $this->users->delete($user);
+        }));
+
+        if (! $deleted) {
             throw new DomainException(SafeDelete::message());
         }
+    }
+
+    /**
+     * @param  list<string>  $current
+     * @param  list<string>  $requested
+     */
+    private function sameRoles(array $current, array $requested): bool
+    {
+        sort($current);
+        sort($requested);
+
+        return $current === $requested;
     }
 
     private function isLastSuperAdmin(User $user): bool

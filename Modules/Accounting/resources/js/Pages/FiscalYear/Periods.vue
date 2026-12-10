@@ -9,7 +9,7 @@ import Badge from '@/Components/ui/Badge.vue';
 import DropdownItem from '@/Components/ui/DropdownItem.vue';
 import PageHeader from '@/Components/ui/PageHeader.vue';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
-import { confirm } from '@/lib/confirm';
+import { confirm, confirmWithReason } from '@/lib/confirm';
 import { can, t } from '@/lib/i18n';
 import { Returns, ShieldCheck } from '@/lib/icons';
 import { route } from '@/lib/route';
@@ -47,9 +47,17 @@ async function close(row: Row): Promise<void> {
     }
 }
 
+// Reopening a closed period needs a reason; it is kept in the activity log of every period.
 async function reopen(row: Row): Promise<void> {
-    if (await confirm({ title: `${t('Reopen')} - ${row.name}`, tone: 'primary', confirmLabel: t('Reopen') })) {
-        router.post(route('accounting.fiscal-years.periods.reopen', row.id), {}, { preserveScroll: true });
+    const reason = await confirmWithReason({
+        title: `${t('Reopen')} - ${row.name}`,
+        tone: 'primary',
+        confirmLabel: t('Reopen'),
+        reason: { label: t('Reopening reason'), required: true },
+    });
+
+    if (reason !== null) {
+        router.post(route('accounting.fiscal-years.periods.reopen', row.id), { reason }, { preserveScroll: true });
     }
 }
 

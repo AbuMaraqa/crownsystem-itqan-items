@@ -113,13 +113,18 @@ class JournalEntryPostingTest extends TestCase
 
     public function test_journal_lines_keep_the_full_exchange_rate(): void
     {
-        [$cash, $sales, $currency] = $this->accountingFixture();
+        [$cash, $sales] = $this->accountingFixture();
+        // السعر اليدوي يُحفظ كاملاً لسطر بعملة اجنبية؛ سطر العملة الاساسية سعره 1 دائماً (IAS 21).
+        $foreign = Currency::create([
+            'code' => 'IQD', 'symbol' => 'IQD', 'symbol_position' => 'after', 'decimal_places' => 2,
+            'exchange_rate' => 1, 'is_active' => true, 'is_default' => false,
+        ]);
 
         $entry = app(JournalEntryService::class)->createDraft([
             'entry_date' => now()->toDateString(),
         ], [
-            ['account_id' => $cash->id, 'currency_id' => $currency->id, 'exchange_rate' => 0.02431234, 'debit' => 1000000, 'credit' => 0],
-            ['account_id' => $sales->id, 'currency_id' => $currency->id, 'exchange_rate' => 0.02431234, 'debit' => 0, 'credit' => 1000000],
+            ['account_id' => $cash->id, 'currency_id' => $foreign->id, 'exchange_rate' => 0.02431234, 'debit' => 1000000, 'credit' => 0],
+            ['account_id' => $sales->id, 'currency_id' => $foreign->id, 'exchange_rate' => 0.02431234, 'debit' => 0, 'credit' => 1000000],
         ]);
 
         $line = $entry->lines->firstWhere('account_id', $cash->id);

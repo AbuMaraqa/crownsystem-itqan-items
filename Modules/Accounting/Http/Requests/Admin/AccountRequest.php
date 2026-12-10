@@ -6,6 +6,7 @@ use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Modules\Accounting\Entities\Account;
 use Modules\Accounting\Enums\AccountType;
+use Modules\Accounting\Enums\CashAccountKind;
 use Modules\Accounting\Enums\NormalBalance;
 
 class AccountRequest extends FormRequest
@@ -20,6 +21,7 @@ class AccountRequest extends FormRequest
         $this->merge([
             'is_postable' => $this->boolean('is_postable'),
             'is_active' => $this->boolean('is_active'),
+            'is_control' => $this->boolean('is_control'),
             'sort_order' => filled($this->input('sort_order')) ? $this->input('sort_order') : 0,
         ]);
     }
@@ -42,6 +44,8 @@ class AccountRequest extends FormRequest
             'sort_order' => ['nullable', 'integer'],
             'is_postable' => ['boolean'],
             'is_active' => ['boolean'],
+            'is_control' => ['boolean'],
+            'cash_kind' => ['nullable', Rule::enum(CashAccountKind::class)],
         ];
     }
 

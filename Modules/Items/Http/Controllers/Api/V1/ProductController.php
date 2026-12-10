@@ -4,16 +4,10 @@ namespace Modules\Items\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Http\Request;
-use Modules\Core\Entities\User;
-use Modules\Core\Http\Controllers\Api\V1\Auth\LoginController;
-use Modules\Core\Http\Requests\UserRequest;
 use Modules\Core\Traits\ApiResponse;
 use Modules\Items\Entities\Attribute;
 use Modules\Items\Entities\AttributeValue;
 use Modules\Items\Entities\Product;
-use Modules\Items\Http\Requests\CategoryRequest;
-use Modules\Items\Entities\Category;
 use Modules\Items\Transformers\V1\ProductResource;
 use Spatie\QueryBuilder\QueryBuilder;
 
@@ -27,64 +21,81 @@ class ProductController extends Controller
      *     summary="Get all products",
      *     description="Retrieve a list of all products",
      *     tags={"Items"},
+     *
      *     @OA\Parameter(
      *          name="Accept-Language",
      *          in="header",
      *          required=true,
      *          description="Language header (ar or en)",
+     *
      *          @OA\Schema(
      *              type="string",
      *              default="ar",
      *              example="en"
      *          )
      *      ),
+     *
      *      @OA\Parameter(
      *  name="include",
      *  in="query",
      *  required=false,
      *  description="Include related resources. e.g., 'variations.attributeValues.attribute'",
+     *
      *  @OA\Schema(type="string")
      *  ),
+     *
      *     @OA\Parameter(
      *         name="fields",
      *         in="query",
      *         required=false,
      *         description="Comma separated list of fields to be returned",
+     *
      *         @OA\Schema(type="string")
      *     ),
+     *
      *     @OA\Parameter(
      *         name="filter[discount]",
      *         in="query",
      *         required=false,
      *         description="Filter by discount (exact)",
+     *
      *         @OA\Schema(type="integer")
      *     ),
+     *
      *     @OA\Parameter(
      *         name="per_page",
      *         in="query",
      *         required=false,
      *         description="Number of items per page",
+     *
      *         @OA\Schema(type="integer", example=10)
      *     ),
+     *
      *     @OA\Parameter(
      *         name="page",
      *         in="query",
      *         required=false,
      *         description="Page number",
+     *
      *         @OA\Schema(type="integer", example=1)
      *     ),
+     *
      *     @OA\Response(
      *         response=200,
      *         description="Products retrieved successfully",
+     *
      *         @OA\JsonContent(
      *             type="object",
+     *
      *             @OA\Property(property="status", type="boolean", example=true),
      *             @OA\Property(property="message", type="string", example="Products retrieved successfully"),
      *             @OA\Property(
      *                 property="data",
      *                 type="array",
+     *
      *                 @OA\Items(
      *                     type="object",
+     *
      *                     @OA\Property(property="id", type="integer", example=1),
      *                     @OA\Property(property="name", type="string", example="Product Name"),
      *                     @OA\Property(property="description", type="string", example="Product Description")
@@ -92,6 +103,7 @@ class ProductController extends Controller
      *             )
      *         )
      *     ),
+     *
      *     @OA\Response(response=401, description="Unauthenticated")
      * )
      */
@@ -110,7 +122,6 @@ class ProductController extends Controller
                 'discount',
                 'base_price',
                 'sale_price',
-                'cost_price',
                 'wholesale_price',
                 'stock_quantity',
                 'manage_stock',
@@ -160,36 +171,45 @@ class ProductController extends Controller
      *     summary="Get a single product",
      *     description="Retrieve details of a specific product by ID",
      *     tags={"Items"},
+     *
      *     @OA\Parameter(
      *           name="Accept-Language",
      *           in="header",
      *           required=true,
      *           description="Language header (ar or en)",
+     *
      *           @OA\Schema(
      *               type="string",
      *               default="ar",
      *               example="en"
      *           )
      *       ),
+     *
      *     @OA\Parameter(
      *         name="product",
      *         in="path",
      *         required=true,
      *         description="Product ID",
+     *
      *         @OA\Schema(type="integer", example=1)
      *     ),
+     *
      *     @OA\Parameter(
      *          name="fields",
      *          in="path",
      *          required=false,
      *          description="Comma separated list of fields to be returned",
+     *
      *          @OA\Schema(type="string", example="id,name,description")
      *      ),
+     *
      *     @OA\Response(
      *         response=200,
      *         description="Product retrieved successfully",
+     *
      *         @OA\JsonContent(
      *             type="object",
+     *
      *             @OA\Property(property="status", type="boolean", example=true),
      *             @OA\Property(property="message", type="string", example="Product retrieved successfully"),
      *             @OA\Property(
@@ -201,6 +221,7 @@ class ProductController extends Controller
      *             )
      *         )
      *     ),
+     *
      *     @OA\Response(response=401, description="Unauthenticated"),
      *     @OA\Response(response=404, description="Product not found")
      * )
@@ -231,36 +252,45 @@ class ProductController extends Controller
      * summary="Get all attributes for a product",
      * description="Retrieve a list of all attributes associated with a specific product",
      * tags={"Items"},
+     *
      * @OA\Parameter(
      * name="Accept-Language",
      * in="header",
      * required=true,
      * description="Language header (ar or en)",
+     *
      * @OA\Schema(
      * type="string",
      * default="ar",
      * example="en"
      * )
      * ),
+     *
      * @OA\Parameter(
      * name="product",
      * in="path",
      * required=true,
      * description="Product ID",
+     *
      * @OA\Schema(type="integer", example=1)
      * ),
+     *
      * @OA\Response(
      * response=200,
      * description="Product attributes retrieved successfully",
+     *
      * @OA\JsonContent(
      * type="object",
+     *
      * @OA\Property(property="status", type="boolean", example=true),
      * @OA\Property(property="message", type="string", example="Product attributes retrieved successfully"),
      * @OA\Property(
      * property="data",
      * type="array",
+     *
      * @OA\Items(
      * type="object",
+     *
      * @OA\Property(property="id", type="integer", example=1),
      * @OA\Property(property="name", type="string", example="Color"),
      * @OA\Property(property="value", type="string", example="Red")
@@ -268,6 +298,7 @@ class ProductController extends Controller
      * )
      * )
      * ),
+     *
      * @OA\Response(response=401, description="Unauthenticated"),
      * @OA\Response(response=404, description="Product not found")
      * )
@@ -275,7 +306,7 @@ class ProductController extends Controller
     public function getAttributes(Product $product)
     {
         $tablePrefix = config('items.table_prefix');
-        $attributeValuesTable = (new AttributeValue())->getTable();
+        $attributeValuesTable = (new AttributeValue)->getTable();
 
         $attributeValueIds = DB::table("{$tablePrefix}product_attribute_value AS pav")
             ->join("{$tablePrefix}products AS variations", 'variations.id', '=', 'pav.product_id')
@@ -307,45 +338,53 @@ class ProductController extends Controller
      * summary="Get all addons for a product",
      * description="Retrieve a list of all addons associated with a specific product",
      * tags={"Items"},
+     *
      * @OA\Parameter(
      * name="Accept-Language",
      * in="header",
      * required=true,
      * description="Language header (ar or en)",
+     *
      * @OA\Schema(
      * type="string",
      * default="ar",
      * example="en"
      * )
      * ),
+     *
      * @OA\Parameter(
      * name="product",
      * in="path",
      * required=true,
      * description="Product ID",
+     *
      * @OA\Schema(type="integer", example=1)
      * ),
+     *
      * @OA\Response(
      * response=200,
      * description="Product addons retrieved successfully",
+     *
      * @OA\JsonContent(
      * type="object",
+     *
      * @OA\Property(property="status", type="boolean", example=true),
      * @OA\Property(property="message", type="string", example="Product addons retrieved successfully"),
      * @OA\Property(
      * property="data",
      * type="array",
+     *
      * @OA\Items(
      * type="object",
      * )
      * )
      * )
      * ),
+     *
      * @OA\Response(response=401, description="Unauthenticated"),
      * @OA\Response(response=404, description="Product not found")
      * )
      */
-
     public function getAddons(Product $product)
     {
         $addons = $product->addons()
@@ -357,7 +396,7 @@ class ProductController extends Controller
             ])
             ->get();
 
-        $customOptions = DB::table(config('items.table_prefix') . 'addon_product_option')
+        $customOptions = DB::table(config('items.table_prefix').'addon_product_option')
             ->whereIn('addon_product_id', $addons->pluck('pivot.id')->filter())
             ->get()
             ->groupBy('addon_product_id');

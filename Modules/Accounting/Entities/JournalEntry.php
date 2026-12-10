@@ -47,11 +47,15 @@ class JournalEntry extends Model
         'posted_at',
         'posted_by',
         'created_by',
+        'voided_by',
+        'voided_at',
+        'void_reason',
     ];
 
     protected $casts = [
         'entry_date' => 'date',
         'posted_at' => 'datetime',
+        'voided_at' => 'datetime',
         'status' => JournalEntryStatus::class,
     ];
 

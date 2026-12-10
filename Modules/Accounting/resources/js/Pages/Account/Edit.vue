@@ -19,6 +19,7 @@ const props = defineProps<{
     parents: TreeNode[];
     types: Option[];
     normalBalances: Option[];
+    cashKinds: Option[];
     normalBalanceByType: Record<string, number>;
 }>();
 
@@ -34,6 +35,7 @@ const form = useForm<AccountForm>(values);
             :parents="parents"
             :types="types"
             :normal-balances="normalBalances"
+            :cash-kinds="cashKinds"
             :normal-balance-by-type="normalBalanceByType"
             :disabled-parents="disabledParents"
         />

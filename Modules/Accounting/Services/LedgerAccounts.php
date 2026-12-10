@@ -24,12 +24,19 @@ class LedgerAccounts
 
     public const RETAINED_EARNINGS_KEY = 'retained_earnings';
 
+    // شيك وارد لم يُحصَّل بعد، وشيك صادر لم يُصرف بعد (ChequeService).
+    public const CHEQUES_UNDER_COLLECTION_KEY = 'cheques_under_collection';
+
+    public const CHEQUES_PAYABLE_KEY = 'cheques_payable';
+
     private const DEFAULT_ACCOUNT_CODES = [
         self::PURCHASES_KEY => '5110',
         self::PURCHASE_TAX_KEY => '1180',
         self::EXCHANGE_GAIN_KEY => '4330',
         self::EXCHANGE_LOSS_KEY => '5520',
         self::RETAINED_EARNINGS_KEY => '3200',
+        self::CHEQUES_UNDER_COLLECTION_KEY => '1125',
+        self::CHEQUES_PAYABLE_KEY => '2115',
     ];
 
     public function mapped(string $sourceKey): int

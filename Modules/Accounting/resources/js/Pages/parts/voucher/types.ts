@@ -14,6 +14,8 @@ export interface VoucherKind {
     add: string;
     details: string;
     account: string;
+    /** The account a cheque voucher posts to until the cheque clears. */
+    chequeAccount: string;
     empty: string;
     postConfirm: string;
     cancelConfirm: string;
@@ -28,6 +30,7 @@ export const paymentVoucher: VoucherKind = {
     add: 'Add Payment Voucher',
     details: 'Payment Voucher Details',
     account: 'Paid From',
+    chequeAccount: 'Cheques Payable',
     empty: 'No payment vouchers found',
     postConfirm: 'Post this payment voucher? Its journal entry will be posted.',
     cancelConfirm: 'Cancel this payment voucher? Its allocations will be released and a reversal journal entry will be posted.',
@@ -42,6 +45,7 @@ export const receiptVoucher: VoucherKind = {
     add: 'Add Receipt Voucher',
     details: 'Receipt Voucher Details',
     account: 'Received Into',
+    chequeAccount: 'Cheques Under Collection',
     empty: 'No receipt vouchers found',
     postConfirm: 'Post this receipt voucher? Its journal entry will be posted.',
     cancelConfirm: 'Cancel this receipt voucher? Its allocations will be released and a reversal journal entry will be posted.',

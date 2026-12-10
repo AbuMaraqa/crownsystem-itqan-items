@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -86,12 +87,16 @@ class FiscalYearController extends Controller
         return $this->attempt(fn () => $this->fiscalYearService->close($year), __('Fiscal year closed successfully'));
     }
 
-    public function reopen(int $fiscalYear): RedirectResponse
+    /**
+     * اعادة فتح سنة مقفلة تحتاج سبباً يُسجَّل في سجل النشاط لكل فترة.
+     */
+    public function reopen(Request $request, int $fiscalYear): RedirectResponse
     {
+        $reason = $this->reopenReason($request);
         /** @var FiscalYear $year */
         $year = $this->years->findOrFail($fiscalYear);
 
-        return $this->attempt(fn () => $this->fiscalYearService->reopen($year), __('Fiscal year reopened successfully'));
+        return $this->attempt(fn () => $this->fiscalYearService->reopen($year, $reason), __('Fiscal year reopened successfully'));
     }
 
     public function info(int $fiscalYear): JsonResponse
@@ -134,11 +139,21 @@ class FiscalYearController extends Controller
         return $this->attempt(fn () => $this->fiscalYearService->closePeriod($model), __('Accounting period closed successfully'));
     }
 
-    public function reopenPeriod(int $period): RedirectResponse
+    public function reopenPeriod(Request $request, int $period): RedirectResponse
     {
+        $reason = $this->reopenReason($request);
         $model = $this->years->findPeriodOrFail($period);
 
-        return $this->attempt(fn () => $this->fiscalYearService->reopenPeriod($model), __('Accounting period reopened successfully'));
+        return $this->attempt(fn () => $this->fiscalYearService->reopenPeriod($model, $reason), __('Accounting period reopened successfully'));
+    }
+
+    private function reopenReason(Request $request): string
+    {
+        return $request->validate(
+            ['reason' => ['required', 'string', 'max:1000']],
+            [],
+            ['reason' => __('Reopening reason')],
+        )['reason'];
     }
 
     public function periodInfo(int $period): JsonResponse

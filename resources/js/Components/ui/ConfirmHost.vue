@@ -9,7 +9,11 @@ import Modal from './Modal.vue';
 
 const typed = ref('');
 
-const allowed = computed(() => !confirmState.options?.typeToConfirm || typed.value === confirmState.options.typeToConfirm);
+const allowed = computed(
+    () =>
+        (!confirmState.options?.typeToConfirm || typed.value === confirmState.options.typeToConfirm) &&
+        (!confirmState.options?.reason?.required || confirmState.reason.trim() !== ''),
+);
 
 function answer(value: boolean): void {
     confirmState.open = false;
@@ -34,6 +38,18 @@ watch(
         <div v-if="confirmState.options.typeToConfirm" class="mt-3">
             <label class="mb-1 block text-sm">{{ t('Type :text to confirm', { text: confirmState.options.typeToConfirm }) }}</label>
             <input v-model="typed" class="h-control w-full rounded-control border border-gray-200 px-3 text-[13px] dark:border-gray-800" autocomplete="off" />
+        </div>
+        <div v-if="confirmState.options.reason" class="mt-3">
+            <label class="mb-1 block text-sm">
+                {{ confirmState.options.reason.label }}<span v-if="confirmState.options.reason.required" class="text-red-600"> *</span>
+            </label>
+            <textarea
+                v-model="confirmState.reason"
+                rows="3"
+                maxlength="1000"
+                class="w-full rounded-control border border-gray-200 px-3 py-2 text-[13px] dark:border-gray-800"
+                :aria-label="confirmState.options.reason.label"
+            />
         </div>
         <template #footer>
             <Button @click="answer(false)">{{ t('Cancel') }}</Button>

@@ -109,6 +109,7 @@ async function cancel(): Promise<void> {
                 :reference-no="referenceNo"
                 :status-label="record.status?.label ?? ''"
                 :client="record.client"
+                :account-name="record.account"
                 :readonly="!record.editable"
             />
 

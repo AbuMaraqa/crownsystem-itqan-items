@@ -106,12 +106,27 @@ class FiscalYearService
         });
     }
 
-    public function reopen(FiscalYear $year): FiscalYear
+    /**
+     * اعادة فتح السنة بسبب مكتوب: كل فترة تُفتح بحفظها هي (لا تحديث جماعي يتجاوز السجل)
+     * ويُسجَّل لها سطر في سجل النشاط بالسبب والمستخدم.
+     */
+    public function reopen(FiscalYear $year, string $reason): FiscalYear
     {
-        return DB::transaction(function () use ($year) {
+        $reason = $this->assertReason($reason);
+
+        return DB::transaction(function () use ($year, $reason) {
             $year = FiscalYear::query()->lockForUpdate()->findOrFail($year->getKey());
-            $year->periods()->update(['status' => AccountingPeriodStatus::OPEN->value()]);
+
+            AccountingPeriod::query()
+                ->where('fiscal_year_id', $year->id)
+                ->where('status', AccountingPeriodStatus::CLOSED->value())
+                ->orderBy('starts_at')
+                ->lockForUpdate()
+                ->get()
+                ->each(fn (AccountingPeriod $period) => $this->openWithLog($period, $reason));
+
             $year->update(['status' => AccountingPeriodStatus::OPEN->value()]);
+            $this->logReopen($year, $reason);
 
             return $year->refresh();
         });
@@ -128,19 +143,55 @@ class FiscalYearService
         });
     }
 
-    public function reopenPeriod(AccountingPeriod $period): AccountingPeriod
+    public function reopenPeriod(AccountingPeriod $period, string $reason): AccountingPeriod
     {
-        return DB::transaction(function () use ($period) {
+        $reason = $this->assertReason($reason);
+
+        return DB::transaction(function () use ($period, $reason) {
             $period = AccountingPeriod::query()->with('fiscalYear')->lockForUpdate()->findOrFail($period->getKey());
 
             if ($period->fiscalYear?->status === AccountingPeriodStatus::CLOSED) {
                 throw new DomainException(__('Reopen the fiscal year first.'));
             }
 
-            $period->update(['status' => AccountingPeriodStatus::OPEN->value()]);
+            if ($period->status !== AccountingPeriodStatus::CLOSED) {
+                throw new DomainException(__('This accounting period is already open.'));
+            }
+
+            $this->openWithLog($period, $reason);
 
             return $period->refresh();
         });
+    }
+
+    private function assertReason(string $reason): string
+    {
+        $reason = trim($reason);
+
+        if ($reason === '') {
+            throw new DomainException(__('A reason is required to reopen a closed period.'));
+        }
+
+        return $reason;
+    }
+
+    private function openWithLog(AccountingPeriod $period, string $reason): void
+    {
+        $period->update(['status' => AccountingPeriodStatus::OPEN->value()]);
+        $this->logReopen($period, $reason);
+    }
+
+    /**
+     * سطر في سجل النشاط: من اعاد الفتح ولماذا (معايير IFRS - مسار التدقيق).
+     */
+    private function logReopen(AccountingPeriod|FiscalYear $subject, string $reason): void
+    {
+        activity(class_basename($subject))
+            ->performedOn($subject)
+            ->causedBy(auth()->user())
+            ->event('reopened')
+            ->withProperties(['reason' => $reason])
+            ->log(__('Reopened').': '.$reason);
     }
 
     private function generatePeriods(FiscalYear $year): void
