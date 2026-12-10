@@ -13,14 +13,13 @@ use Modules\Accounting\Entities\Cheque;
 use Modules\Accounting\Entities\DeliveryNote;
 use Modules\Accounting\Entities\FiscalYear;
 use Modules\Accounting\Entities\JournalEntry;
-use Modules\Accounting\Entities\StockMovement;
 use Modules\Accounting\Entities\JournalLine;
 use Modules\Accounting\Entities\PaymentVoucher;
-use Modules\Accounting\Entities\PurchaseInvoice;
 use Modules\Accounting\Entities\ReceiptVoucher;
 use Modules\Accounting\Entities\SalesInvoice;
 use Modules\Accounting\Entities\SalesOrder;
 use Modules\Accounting\Entities\SalesReturn;
+use Modules\Accounting\Entities\StockMovement;
 use Modules\Accounting\Entities\Warehouse;
 use Modules\Accounting\Enums\AccountingPaymentMethod;
 use Modules\Accounting\Enums\AccountingPeriodStatus;
@@ -173,8 +172,8 @@ class SalesSettlementCycleTest extends TestCase
         $this->assertSame(120.0, $this->balance($this->warehouseAccount()));
         $this->assertSame(0.0, $this->totalBalance());
 
-        // الطلبية تعود قابلة للفوترة.
-        $this->assertSame(SalesOrderStatus::PREPARING, $order->refresh()->status);
+        // الطلبية تعود قابلة للفوترة بحالتها قبل الفوترة (مؤكدة، لم تُرسل للتجهيز).
+        $this->assertSame(SalesOrderStatus::CONFIRMED, $order->refresh()->status);
         $again = app(SalesInvoiceService::class)->createFromOrder($order);
         $this->assertSame(SalesInvoiceStatus::DRAFT, $again->status);
     }

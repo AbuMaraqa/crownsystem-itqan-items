@@ -31,7 +31,6 @@ use Spatie\Permission\Models\Role;
  */
 trait SalesDocumentFixtures
 {
-
     protected const SALES_PERMISSIONS = [
         'Sales Order View List', 'Sales Order View', 'Sales Order Info', 'Sales Order Create', 'Sales Order Update',
         'Sales Order Delete', 'Sales Order Confirm', 'Sales Order Prepare', 'Sales Order Cancel',
@@ -235,6 +234,14 @@ trait SalesDocumentFixtures
     protected function draftOrder(array $items = [], array $overrides = []): SalesOrder
     {
         return app(SalesOrderService::class)->saveForm(null, $this->orderData($items ?: [$this->weightLine()], $overrides));
+    }
+
+    /**
+     * طلبية مؤكدة: المسودة لا تُفوتر.
+     */
+    protected function confirmedOrder(array $items = [], array $overrides = []): SalesOrder
+    {
+        return app(SalesOrderService::class)->confirm($this->draftOrder($items, $overrides));
     }
 
     protected function postedInvoice(int $pieces = 3): SalesInvoice

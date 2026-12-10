@@ -8,6 +8,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Entities\Account;
+use Modules\Accounting\Entities\AccountMapping;
 use Modules\Accounting\Entities\FiscalYear;
 use Modules\Accounting\Entities\JournalEntry;
 use Modules\Accounting\Entities\JournalLine;
@@ -19,6 +20,7 @@ use Modules\Accounting\Enums\JournalEntryStatus;
 use Modules\Accounting\Enums\NormalBalance;
 use Modules\Accounting\Enums\PurchaseInvoiceStatus;
 use Modules\Accounting\Enums\SalesInvoiceStatus;
+use Modules\Core\Entities\User;
 
 /**
  * التقارير المالية تُحسب دائماً من سطور القيود المرحّلة (لا من ملخص الارصدة):
@@ -357,6 +359,7 @@ class AccountingReportService
             'd60' => __('31-60 Days'),
             'd90' => __('61-90 Days'),
             'older' => __('Over 90 Days'),
+            'other' => __('Unapplied / Other'),
         ];
         $asOfDate = Carbon::parse($asOf);
         $rows = [];
@@ -386,6 +389,7 @@ class AccountingReportService
             $rows[$clientId]['invoices']++;
         }
 
+        $rows = $this->reconcileToLedger($rows, $isReceivable, $asOf, array_keys($buckets));
         $rows = collect($rows)->sortByDesc('total')->values();
         $totals = ['total' => round((float) $rows->sum('total'), 4)];
 
@@ -394,6 +398,60 @@ class AccountingReportService
         }
 
         return ['rows' => $rows, 'totals' => $totals, 'buckets' => $buckets];
+    }
+
+    /**
+     * يطابق الاعمار مع دفتر الاطراف: ما في حساب الطرف بتاريخ التقرير ولا يقابله متبقي فاتورة
+     * (سند غير مخصص، رصيد افتتاحي، قيد يدوي، فرق عملة) يظهر في «غير مخصص / أخرى»، فيساوي
+     * مجموع الاعمار رصيد حساب الذمم الأب.
+     *
+     * @param  array<int, array<string, mixed>>  $rows  الطرف => صف الاعمار من الفواتير
+     * @param  array<int, string>  $columns
+     * @return array<int, array<string, mixed>>
+     */
+    private function reconcileToLedger(array $rows, bool $isReceivable, string $asOf, array $columns): array
+    {
+        $parentId = AccountMapping::query()
+            ->where('source_module', 'Core')
+            ->where('source_key', $isReceivable ? PartyAccounts::CUSTOMER_PARENT_KEY : PartyAccounts::SUPPLIER_PARENT_KEY)
+            ->value('account_id');
+
+        if (! $parentId) {
+            return $rows;
+        }
+
+        $accounts = collect();
+        $level = collect([$parentId]);
+
+        while ($level->isNotEmpty()) {
+            $children = Account::query()->whereIn('parent_id', $level)->get(['id', 'user_id']);
+            $accounts = $accounts->merge($children);
+            $level = $children->pluck('id');
+        }
+
+        $sums = $this->sums(null, $asOf);
+        $ledger = [];
+
+        foreach ($accounts as $account) {
+            $sum = $sums->get($account->id);
+            $net = (float) ($sum->debit_base ?? 0) - (float) ($sum->credit_base ?? 0);
+            $partyId = (int) $account->user_id;
+            $ledger[$partyId] = round(($ledger[$partyId] ?? 0) + ($isReceivable ? $net : -$net), 4);
+        }
+
+        foreach ($ledger as $partyId => $balance) {
+            $other = round($balance - (float) ($rows[$partyId]['total'] ?? 0), 4);
+
+            if (abs($other) <= self::EPSILON) {
+                continue;
+            }
+
+            $rows[$partyId] ??= ['client' => $partyId ? User::query()->with('media')->find($partyId) : null, 'invoices' => 0, 'total' => 0.0] + array_fill_keys($columns, 0.0);
+            $rows[$partyId]['other'] = $other;
+            $rows[$partyId]['total'] = round($rows[$partyId]['total'] + $other, 4);
+        }
+
+        return $rows;
     }
 
     /**

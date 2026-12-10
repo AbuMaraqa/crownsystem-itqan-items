@@ -66,8 +66,8 @@ class SalesInvoicePagesTest extends TestCase
     public function test_choosing_an_order_on_the_add_page_moves_its_lines_and_services(): void
     {
         $service = $this->serviceProduct();
-        $order = $this->draftOrder([$this->weightLine(2, 20)], ['services' => [$this->serviceLine($service)]]);
-        $invoiced = $this->draftOrder();
+        $order = $this->confirmedOrder([$this->weightLine(2, 20)], ['services' => [$this->serviceLine($service)]]);
+        $invoiced = $this->confirmedOrder();
         app(SalesInvoiceService::class)->createFromOrder($invoiced);
 
         $this->getJson(route('accounting.sales-invoices.orders', ['client_id' => $this->customer->id]))
@@ -91,7 +91,7 @@ class SalesInvoicePagesTest extends TestCase
 
     public function test_an_invoice_from_an_order_keeps_its_items_and_takes_the_actual_weight(): void
     {
-        $order = $this->draftOrder([$this->weightLine(2, 20)]);
+        $order = $this->confirmedOrder([$this->weightLine(2, 20)]);
         $invoice = app(SalesInvoiceService::class)->createFromOrder($order);
         $line = $invoice->items()->with('pieces')->sole();
 
@@ -138,7 +138,7 @@ class SalesInvoicePagesTest extends TestCase
         $this->assertSame(320.0, (float) $manual->total_amount);
 
         // من طلبية: السطر ينتقل بمجموعته وقطعه، والوزن الفعلي في الفاتورة يحدد المبلغ.
-        $order = $this->draftOrder([$this->groupLine($white, [[$whiteW45, 3]], 24)]);
+        $order = $this->confirmedOrder([$this->groupLine($white, [[$whiteW45, 3]], 24)]);
         $invoice = app(SalesInvoiceService::class)->createFromOrder($order);
         $form = $this->props($this->get(route('accounting.sales-invoices.edit', $invoice->id)))['invoice'];
         $this->assertNull($form['items'][0]['product_id']);
@@ -156,7 +156,7 @@ class SalesInvoicePagesTest extends TestCase
 
     public function test_the_invoice_page_lists_service_lines_in_the_services_section(): void
     {
-        $order = $this->draftOrder([$this->weightLine()], ['services' => [$this->serviceLine($this->serviceProduct())]]);
+        $order = $this->confirmedOrder([$this->weightLine()], ['services' => [$this->serviceLine($this->serviceProduct())]]);
         $invoice = app(SalesInvoiceService::class)->createFromOrder($order);
         $serviceLine = $invoice->items->firstWhere('line_type', 'service');
 

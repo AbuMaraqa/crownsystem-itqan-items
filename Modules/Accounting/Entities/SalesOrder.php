@@ -245,7 +245,8 @@ class SalesOrder extends Model implements HasMedia
 
     public function canCreateInvoice(): bool
     {
-        if ($this->status === SalesOrderStatus::CANCELLED) {
+        // المسودة تُؤكَّد قبل فوترتها.
+        if (in_array($this->status, [SalesOrderStatus::DRAFT, SalesOrderStatus::CANCELLED], true)) {
             return false;
         }
 

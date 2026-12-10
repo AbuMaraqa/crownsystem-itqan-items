@@ -233,7 +233,7 @@ class ReportPagesTest extends TestCase
                 ->where('title', __('Receivables Aging'))
                 ->where('routeName', 'accounting.reports.receivable-aging')
                 ->where('filters.asOf', $this->today)
-                ->has('buckets', 5)
+                ->has('buckets', 6)
                 ->where('rows.0.client.id', $client->id)
                 ->where('rows.0.client.name', 'عميل الاعمار')
                 ->where('rows.0.invoices', 1)
@@ -417,7 +417,7 @@ class ReportPagesTest extends TestCase
         ]);
         $invoices = app(SalesInvoiceService::class);
 
-        return $invoices->post($invoices->createFromOrder($order, ['invoice_date' => $this->today]));
+        return $invoices->post($invoices->createFromOrder(app(SalesOrderService::class)->confirm($order), ['invoice_date' => $this->today]));
     }
 
     private function warehouse(): Warehouse

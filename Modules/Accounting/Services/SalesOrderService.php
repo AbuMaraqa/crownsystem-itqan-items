@@ -232,21 +232,35 @@ class SalesOrderService
 
     public function update(SalesOrder $order, array $data): SalesOrder
     {
-        if (! $order->canBeEdited()) {
-            throw new DomainException(__('Only editable sales orders can be updated.'));
-        }
-
         return DB::transaction(function () use ($order, $data) {
+            // الفحص بعد القفل: نسخة قديمة من طلبية فُوترت او أُلغيت للتو لا تُعدَّل.
+            $order = SalesOrder::query()->lockForUpdate()->findOrFail($order->id);
+
+            if (! $order->canBeEdited()) {
+                throw new DomainException(__('Only editable sales orders can be updated.'));
+            }
+
             $items = $this->normalizeItems($data['items'] ?? []);
             $materials = $this->normalizeCustomerMaterials($data);
             $data = $this->normalizeData($data, $order->salesQuotation, false);
             unset($data['reference_no'], $data['created_by'], $data['confirmed_at'], $data['prepared_at'], $data['invoiced_at']);
 
             $data = array_merge($data, $this->calculateTotals($items, $data['order_discount'], $data['tax_rate']));
+            $deliveries = app(DeliveryNoteService::class);
+            $delivered = $deliveries->hasPostedNotes($order);
+
+            // ما خرج من المخزن لا يصير توريداً مباشراً (ولا العكس): مرتجعه يعود الى المخزن.
+            if ($delivered && $data['fulfillment_type'] !== ($order->getAttributes()['fulfillment_type'] ?? SalesOrderFulfillmentType::WAREHOUSE->value)) {
+                throw new DomainException(__('This sales order has posted delivery notes. Cancel them first.'));
+            }
 
             $order->update($data);
             $this->syncReadyBy($order);
             $this->syncItems($order, $items);
+
+            if ($delivered) {
+                $deliveries->assertDeliveredLinesKept($order);
+            }
 
             if ($materials !== null) {
                 $this->syncCustomerMaterials($order, $materials);
@@ -260,11 +274,14 @@ class SalesOrderService
 
     public function delete(SalesOrder $order): void
     {
-        if (! $order->canBeDeleted()) {
-            throw new DomainException(__('Only draft sales orders can be deleted.'));
-        }
-
         DB::transaction(function () use ($order) {
+            // الفحص بعد القفل: نسخة قديمة من مسودة أُكِّدت للتو لا تُحذف.
+            $order = SalesOrder::query()->lockForUpdate()->findOrFail($order->id);
+
+            if (! $order->canBeDeleted()) {
+                throw new DomainException(__('Only draft sales orders can be deleted.'));
+            }
+
             $quotation = $order->salesQuotation;
 
             $order->items()->delete();
@@ -352,6 +369,11 @@ class SalesOrderService
 
             if ($order->status === SalesOrderStatus::INVOICED || $order->status === SalesOrderStatus::CANCELLED) {
                 throw new DomainException(__('Final sales orders cannot be changed.'));
+            }
+
+            // بضاعة خرجت بسندات مرحّلة: تُلغى السندات اولاً فتعود الى المخزن مع قيدها.
+            if ($status === SalesOrderStatus::CANCELLED && app(DeliveryNoteService::class)->hasPostedNotes($order)) {
+                throw new DomainException(__('This sales order has posted delivery notes. Cancel them first.'));
             }
 
             if ($status !== SalesOrderStatus::CANCELLED && ($order->items->isEmpty() || (float) $order->total_amount <= 0)) {

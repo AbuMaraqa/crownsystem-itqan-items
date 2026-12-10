@@ -5,6 +5,7 @@ namespace Modules\Accounting\Repositories;
 use Illuminate\Database\Eloquent\Builder;
 use Modules\Accounting\Entities\DeliveryNote;
 use Modules\Accounting\Entities\SalesOrder;
+use Modules\Accounting\Enums\SalesInvoiceStatus;
 use Modules\Accounting\Enums\SalesOrderStatus;
 use Modules\Accounting\Repositories\Contracts\DeliveryNoteRepositoryInterface;
 use Modules\Accounting\Services\DeliveryNoteService;
@@ -37,6 +38,8 @@ class DeliveryNoteRepository extends BaseEloquentRepository implements DeliveryN
         return SalesOrder::query()
             ->with('client')
             ->whereIn('status', array_map(fn (SalesOrderStatus $status) => $status->value(), DeliveryNoteService::DELIVERABLE_STATUSES))
+            // طلبية فاتورتها مرحّلة خرجت بضاعتها مع الفاتورة.
+            ->whereDoesntHave('salesInvoices', fn (Builder $invoices) => $invoices->where('status', SalesInvoiceStatus::POSTED->value()))
             ->when(trim($search) !== '', fn (Builder $query) => $query->where(fn (Builder $q) => $q
                 ->whereLike('reference_no', $term)
                 ->orWhereHas('client', fn (Builder $client) => $client->whereLike('name', $term))))
