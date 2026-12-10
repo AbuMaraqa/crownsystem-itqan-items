@@ -214,7 +214,7 @@ class DocumentEntryLayoutTest extends TestCase
             'exchange_rate' => 1,
             'items' => [$this->weightLine()],
         ]);
-        $invoice = app(SalesInvoiceService::class)->createFromOrder($order);
+        $invoice = app(SalesInvoiceService::class)->createFromOrder(app(SalesOrderService::class)->confirm($order));
 
         $this->get(route('accounting.sales-invoices.edit', $invoice->id))
             ->assertOk()
@@ -234,6 +234,7 @@ class DocumentEntryLayoutTest extends TestCase
             'items' => [$this->weightLine()],
         ]);
         $this->assertInstanceOf(SalesOrder::class, $order);
+        app(SalesOrderService::class)->confirm($order);
 
         // البنود لا تُرسل: الخدمة تأخذها من الطلبية.
         $this->post(route('accounting.sales-invoices.store'), $this->salesInvoiceForm($party->id, [], ['sales_order_id' => $order->id]))

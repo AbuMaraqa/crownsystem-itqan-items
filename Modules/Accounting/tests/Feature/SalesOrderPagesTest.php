@@ -6,7 +6,6 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia as Assert;
 use Modules\Accounting\Entities\SalesInvoice;
 use Modules\Accounting\Entities\SalesOrder;
-use Modules\Accounting\Entities\SalesQuotation;
 use Modules\Accounting\Enums\SalesOrderStatus;
 use Modules\Accounting\Enums\SalesQuotationStatus;
 use Modules\Accounting\Services\SalesQuotationService;
@@ -122,7 +121,7 @@ class SalesOrderPagesTest extends TestCase
                 ->component('Accounting/SalesOrder/Edit')
                 ->where('record.editable', true)
                 ->where('record.can_confirm', true)
-                ->where('record.can_invoice', true)
+                ->where('record.can_invoice', false)
                 ->where('record.delivery.can_deliver', false)
                 ->has('order.items', 1)
                 ->where('order.items.0.id', $goodsLine->id)

@@ -245,7 +245,7 @@ class CustomerHistoryTest extends TestCase
         ]);
         $invoices = app(SalesInvoiceService::class);
 
-        return $invoices->post($invoices->createFromOrder($order, ['invoice_date' => $date]));
+        return $invoices->post($invoices->createFromOrder(app(SalesOrderService::class)->confirm($order), ['invoice_date' => $date]));
     }
 
     private function product(string $name): Product

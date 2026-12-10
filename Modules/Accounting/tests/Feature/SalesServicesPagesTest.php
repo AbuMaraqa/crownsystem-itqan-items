@@ -62,7 +62,7 @@ class SalesServicesPagesTest extends TestCase
 
     public function test_invoice_page_lists_service_lines_in_the_services_section(): void
     {
-        $invoice = app(SalesInvoiceService::class)->createFromOrder($this->orderWithService());
+        $invoice = app(SalesInvoiceService::class)->createFromOrder(app(SalesOrderService::class)->confirm($this->orderWithService()));
         $serviceLine = $invoice->items->firstWhere('line_type', 'service');
 
         $response = $this->get(route('accounting.sales-invoices.edit', $invoice->id))

@@ -3,23 +3,27 @@
 namespace Modules\Accounting\Services;
 
 use DomainException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Modules\Accounting\Entities\AccountingPeriod;
+use Modules\Accounting\Entities\DeliveryNote;
 use Modules\Accounting\Entities\JournalEntry;
 use Modules\Accounting\Entities\SalesInvoice;
 use Modules\Accounting\Entities\SalesOrder;
+use Modules\Accounting\Entities\SalesOrderItem;
 use Modules\Accounting\Entities\SalesReturn;
 use Modules\Accounting\Entities\Tax;
+use Modules\Accounting\Enums\AccountingPeriodStatus;
+use Modules\Accounting\Enums\InventoryDocumentStatus;
 use Modules\Accounting\Enums\JournalEntryStatus;
 use Modules\Accounting\Enums\SalesInvoiceStatus;
 use Modules\Accounting\Enums\SalesOrderStatus;
 use Modules\Accounting\Enums\SalesReturnStatus;
-use Modules\Accounting\Entities\SalesOrderItem;
+use Modules\Accounting\Support\GridLine;
 use Modules\Accounting\Support\ItemsGrid;
 use Modules\Accounting\Support\SalesServiceLine;
-use Modules\Accounting\Support\GridLine;
 use Modules\Accounting\Support\WeightPieces;
 use Modules\Core\Services\ReferenceNumberService;
-use Modules\Items\Entities\Product;
 
 class SalesInvoiceService
 {
@@ -36,9 +40,14 @@ class SalesInvoiceService
             if ($order) {
                 $this->assertSalesOrderCanBeInvoiced($order);
 
-                if ($itemsInput === []) {
-                    $itemsInput = $this->orderItemsForInvoice($order);
+                if (filled($data['client_id'] ?? null) && (int) $data['client_id'] !== (int) $order->client_id) {
+                    throw new DomainException(__('The customer of an order invoice is the customer of its sales order.'));
                 }
+
+                // رأس فاتورة الطلبية وسطورها من الطلبية نفسها، لا مما ارسله المتصفح.
+                $data['client_id'] = $order->client_id;
+                $data['currency_id'] = $order->currency_id;
+                $itemsInput = $this->orderLines($order, $itemsInput);
             }
 
             $items = $this->normalizeItems($itemsInput);
@@ -135,14 +144,14 @@ class SalesInvoiceService
     }
 
     /**
-     * الطلبيات التي تُفوتر لهذا الزبون: غير ملغاة وبلا فاتورة قائمة.
+     * الطلبيات التي تُفوتر لهذا الزبون: مؤكدة (لا مسودة ولا ملغاة) وبلا فاتورة قائمة.
      *
      * @return list<array{value: int, label: string}>
      */
     public function orderOptions(mixed $clientId = null, ?string $search = null): array
     {
         return SalesOrder::query()
-            ->where('status', '!=', SalesOrderStatus::CANCELLED->value())
+            ->whereNotIn('status', [SalesOrderStatus::DRAFT->value(), SalesOrderStatus::CANCELLED->value()])
             ->whereDoesntHave('activeSalesInvoices')
             ->when(filled($clientId), fn ($query) => $query->where('client_id', $clientId))
             ->when(filled($search), fn ($query) => $query->where('reference_no', 'like', "%{$search}%"))
@@ -184,13 +193,32 @@ class SalesInvoiceService
 
     public function update(SalesInvoice $invoice, array $data): SalesInvoice
     {
-        if (! $invoice->canBeEdited()) {
-            throw new DomainException(__('Only draft sales invoices can be updated.'));
-        }
-
         return DB::transaction(function () use ($invoice, $data) {
-            $order = $this->salesOrder($data['sales_order_id'] ?? $invoice->sales_order_id);
-            $items = $this->normalizeItems($data['items'] ?? []);
+            // الفحص بعد القفل: نسخة قديمة من فاتورة رُحِّلت للتو لا تُعدَّل.
+            $invoice = SalesInvoice::query()->with(['journalEntry', 'items.pieces'])->lockForUpdate()->findOrFail($invoice->id);
+
+            if (! $invoice->canBeEdited()) {
+                throw new DomainException(__('Only draft sales invoices can be updated.'));
+            }
+
+            // الطلبية والزبون يثبتان بانشاء الفاتورة.
+            foreach (['sales_order_id', 'client_id'] as $field) {
+                if (filled($data[$field] ?? null) && (int) $data[$field] !== (int) $invoice->{$field}) {
+                    throw new DomainException(__('The sales order and the customer of an invoice cannot be changed.'));
+                }
+            }
+
+            $data['sales_order_id'] = $invoice->sales_order_id;
+            $data['client_id'] = $invoice->client_id;
+            $order = $this->salesOrder($invoice->sales_order_id);
+            $itemsInput = $data['items'] ?? [];
+
+            if ($order) {
+                $data['currency_id'] = $order->currency_id;
+                $itemsInput = $this->orderLines($order, $itemsInput, $invoice);
+            }
+
+            $items = $this->normalizeItems($itemsInput);
             $data = $this->normalizeData($data, $order, false);
             unset($data['reference_no'], $data['created_by'], $data['journal_entry_id']);
 
@@ -205,17 +233,19 @@ class SalesInvoiceService
 
     public function delete(SalesInvoice $invoice): void
     {
-        if (! $invoice->canBeEdited()) {
-            throw new DomainException(__('Only draft sales invoices can be deleted.'));
-        }
-
         DB::transaction(function () use ($invoice) {
-            $invoice->load(['journalEntry.lines', 'salesOrder.salesInvoices']);
+            // الفحص بعد القفل، والقيد يُحذف مسودةً فقط: القيد المرحّل يُلغى بقيد عكسي لا بالحذف.
+            $invoice = SalesInvoice::query()->with(['journalEntry.lines', 'salesOrder.salesInvoices'])->lockForUpdate()->findOrFail($invoice->id);
+
+            if (! $invoice->canBeEdited()) {
+                throw new DomainException(__('Only draft sales invoices can be deleted.'));
+            }
+
             $salesOrder = $invoice->salesOrder;
 
             if ($invoice->journalEntry) {
+                app(JournalEntryService::class)->delete($invoice->journalEntry);
                 $invoice->journalEntry->lines()->delete();
-                $invoice->journalEntry->delete();
             }
 
             $invoice->items()->delete();
@@ -247,6 +277,8 @@ class SalesInvoiceService
             if ($invoice->items->isEmpty() || (float) $invoice->total_amount <= 0) {
                 throw new DomainException(__('Sales invoice must have at least one item before posting.'));
             }
+
+            $this->assertDatedInDeliveryPeriod($invoice);
 
             if ($invoice->journalEntry) {
                 app(JournalEntryService::class)->updateDraft(
@@ -329,7 +361,8 @@ class SalesInvoiceService
     }
 
     /**
-     * الطلبية المفوترة تعود «قيد التجهيز» حين لا تبقى لها فاتورة غير ملغاة، فتُفوتر من جديد.
+     * الطلبية المفوترة تعود الى حالتها قبل الفوترة (قيد التجهيز ان أُرسلت اليه، والا مؤكدة) حين
+     * لا تبقى لها فاتورة غير ملغاة، فتُفوتر من جديد.
      */
     private function restoreOrderStatus(SalesOrder $order): void
     {
@@ -338,9 +371,92 @@ class SalesInvoiceService
         }
 
         $order->update([
-            'status' => SalesOrderStatus::PREPARING->value(),
+            'status' => ($order->prepared_at ? SalesOrderStatus::PREPARING : SalesOrderStatus::CONFIRMED)->value(),
             'invoiced_at' => null,
         ]);
+    }
+
+    /**
+     * فصل الفترات (IFRS 15): تكلفة ما سلّمته سندات الطلبية قُيّدت بتاريخ التسليم، فايراد الفاتورة
+     * يقع في فترة آخر تسليم ما دامت مفتوحة. بعد اقفالها تُقبل الفاتورة في فترة لاحقة، اذ لا وحدة
+     * بعد لاستحقاق الايراد غير المفوتر.
+     */
+    private function assertDatedInDeliveryPeriod(SalesInvoice $invoice): void
+    {
+        $delivered = $invoice->sales_order_id
+            ? DeliveryNote::query()
+                ->where('sales_order_id', $invoice->sales_order_id)
+                ->where('status', InventoryDocumentStatus::POSTED->value())
+                ->max('delivery_date')
+            : null;
+
+        if (! $delivered) {
+            return;
+        }
+
+        $delivered = Carbon::parse($delivered)->toDateString();
+        $period = AccountingPeriod::query()->with('fiscalYear')->containsDate($delivered)->first();
+        $isOpen = $period
+            && $period->status !== AccountingPeriodStatus::CLOSED
+            && $period->fiscalYear?->status !== AccountingPeriodStatus::CLOSED;
+        $invoiceDate = $invoice->invoice_date->toDateString();
+
+        if ($isOpen && ($invoiceDate < $period->starts_at->toDateString() || $invoiceDate > $period->ends_at->toDateString())) {
+            throw new DomainException(__('Date the invoice in the period of its delivery (:date) so its revenue and cost fall in the same period.', ['date' => $delivered]));
+        }
+    }
+
+    /**
+     * سطور فاتورة الطلبية من الطلبية نفسها: كل سطورها بصنفها وقطعها وكميتها، ويُؤخذ مما أُرسل
+     * السعر والخصم والوزن الفعلي والملاحظات (ولبند الخدمة كميته وتكلفتها). سلعة خارج الطلبية
+     * مرفوضة، وتُقبل خدمة اضافية لا تمس المخزون. معرّفات سطور الفاتورة وقطعها تبقى عند التعديل.
+     *
+     * @param  array<int, mixed>  $requested
+     * @return array<int, array<string, mixed>>
+     */
+    private function orderLines(SalesOrder $order, array $requested, ?SalesInvoice $invoice = null): array
+    {
+        $order->loadMissing(['items.pieces', 'items.product']);
+        $orderItems = $order->items->keyBy('id');
+        $sent = [];
+        $extra = [];
+
+        foreach ($requested as $item) {
+            if (! is_array($item) || ! GridLine::hasOwner($item)) {
+                continue;
+            }
+
+            $orderItemId = (int) ($item['sales_order_item_id'] ?? 0);
+
+            if ($orderItems->has($orderItemId)) {
+                $sent[$orderItemId] = $item;
+            } elseif (! $orderItemId && SalesServiceLine::isService(GridLine::product($item))) {
+                $extra[] = $item;
+            } else {
+                throw new DomainException(__('The item does not belong to the sales order.'));
+            }
+        }
+
+        $saved = $invoice ? $invoice->items->keyBy('sales_order_item_id') : collect();
+        $editable = ['unit_price', 'discount_mode', 'discount_rate', 'discount_amount', 'actual_weight', 'notes'];
+        $serviceEditable = [...$editable, 'quantity', 'pricing_basis', 'unit_cost', 'cost_source', 'service_provider_id'];
+
+        $lines = array_map(function (array $line) use ($orderItems, $sent, $saved, $editable, $serviceEditable): array {
+            $orderItemId = (int) $line['sales_order_item_id'];
+            $keys = $orderItems[$orderItemId]->isService() ? $serviceEditable : $editable;
+            $line = array_replace($line, array_intersect_key($sent[$orderItemId] ?? [], array_flip($keys)));
+            $existing = $saved->get($orderItemId);
+            $line['id'] = $existing?->id;
+
+            if ($existing) {
+                $pieceIds = $existing->pieces->pluck('id', 'sales_order_item_piece_id');
+                $line['pieces'] = array_map(fn (array $piece) => $piece + ['id' => $pieceIds[$piece['sales_order_item_piece_id']] ?? null], $line['pieces']);
+            }
+
+            return $line;
+        }, $this->orderItemsForInvoice($order));
+
+        return array_merge($lines, $extra);
     }
 
     /**
@@ -634,6 +750,11 @@ class SalesInvoiceService
     {
         if ($order->status === SalesOrderStatus::CANCELLED) {
             throw new DomainException(__('Cancelled sales orders cannot be invoiced.'));
+        }
+
+        // المسودة لم يُلتزم بها بعد (IFRS 15: لا عقد معتمد)، فلا ايراد ولا تسليم عليها.
+        if ($order->status === SalesOrderStatus::DRAFT) {
+            throw new DomainException(__('Confirm the sales order before invoicing it.'));
         }
 
         if ($order->salesInvoices->contains(fn (SalesInvoice $invoice) => $invoice->status !== SalesInvoiceStatus::CANCELLED)) {

@@ -11,16 +11,15 @@ use Modules\Accounting\Entities\AccountingPeriod;
 use Modules\Accounting\Entities\FiscalYear;
 use Modules\Accounting\Entities\JournalEntry;
 use Modules\Accounting\Entities\SalesInvoice;
-use Modules\Accounting\Entities\SalesOrder;
 use Modules\Accounting\Entities\SalesOrderItem;
 use Modules\Accounting\Entities\Tax;
+use Modules\Accounting\Entities\Warehouse;
 use Modules\Accounting\Enums\AccountingPeriodStatus;
 use Modules\Accounting\Services\ReceiptVoucherService;
 use Modules\Accounting\Services\SalesInvoiceService;
 use Modules\Accounting\Services\SalesLedgerAccounts;
 use Modules\Accounting\Services\SalesOrderService;
 use Modules\Accounting\Services\SalesReturnService;
-use Modules\Accounting\Entities\Warehouse;
 use Modules\Accounting\Services\StockAdjustmentService;
 use Modules\Core\Entities\Currency;
 use Modules\Core\Entities\User;
@@ -265,7 +264,7 @@ class SalesServicesPostingTest extends TestCase
         $order = app(SalesOrderService::class)->create($this->orderData($lines, $extra));
         $invoiceService = app(SalesInvoiceService::class);
 
-        return $invoiceService->post($invoiceService->createFromOrder($order));
+        return $invoiceService->post($invoiceService->createFromOrder(app(SalesOrderService::class)->confirm($order)));
     }
 
     /**
