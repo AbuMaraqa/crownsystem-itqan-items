@@ -6,6 +6,7 @@ use DomainException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Entities\DeliveryNote;
+use Modules\Accounting\Entities\DeliveryNoteItem;
 use Modules\Accounting\Entities\JournalEntry;
 use Modules\Accounting\Entities\SalesInvoice;
 use Modules\Accounting\Entities\SalesInvoiceItem;
@@ -13,6 +14,7 @@ use Modules\Accounting\Entities\SalesReturn;
 use Modules\Accounting\Entities\SalesReturnItem;
 use Modules\Accounting\Entities\SalesReturnItemPiece;
 use Modules\Accounting\Entities\StockMovement;
+use Modules\Accounting\Enums\InventoryDocumentStatus;
 use Modules\Accounting\Enums\JournalEntryStatus;
 use Modules\Accounting\Enums\SalesInvoiceStatus;
 use Modules\Accounting\Enums\SalesReturnStatus;
@@ -68,11 +70,14 @@ class SalesReturnService
 
     public function update(SalesReturn $return, array $data): SalesReturn
     {
-        if (! $return->canBeEdited()) {
-            throw new DomainException(__('Only draft sales returns can be updated.'));
-        }
-
         return DB::transaction(function () use ($return, $data) {
+            // الفحص بعد القفل: نسخة قديمة من مرتجع رُحِّل للتو لا تُعدَّل.
+            $return = SalesReturn::query()->with('journalEntry')->lockForUpdate()->findOrFail($return->id);
+
+            if (! $return->canBeEdited()) {
+                throw new DomainException(__('Only draft sales returns can be updated.'));
+            }
+
             // فاتورة المرتجع لا تتغير بعد انشائه.
             $invoice = $this->returnableInvoice($return->sales_invoice_id);
             $header = $this->normalizeHeader($data, $invoice);
@@ -87,16 +92,17 @@ class SalesReturnService
 
     public function delete(SalesReturn $return): void
     {
-        if (! $return->canBeEdited()) {
-            throw new DomainException(__('Only draft sales returns can be deleted.'));
-        }
-
         DB::transaction(function () use ($return) {
-            $return->load('journalEntry.lines');
+            // الفحص بعد القفل، والقيد يُحذف مسودةً فقط: القيد المرحّل يُلغى بقيد عكسي لا بالحذف.
+            $return = SalesReturn::query()->with('journalEntry.lines')->lockForUpdate()->findOrFail($return->id);
+
+            if (! $return->canBeEdited()) {
+                throw new DomainException(__('Only draft sales returns can be deleted.'));
+            }
 
             if ($return->journalEntry) {
+                app(JournalEntryService::class)->delete($return->journalEntry);
                 $return->journalEntry->lines()->delete();
-                $return->journalEntry->delete();
             }
 
             $return->items()->delete();
@@ -606,7 +612,10 @@ class SalesReturnService
 
         foreach ($lines as $line) {
             $key = $line['key'];
-            $unitCost = $issuedCosts[$key->column.':'.$key->id] ?? ($key->isGroup() ? $ledger->groupAverageCost($key->id) : $ledger->averageCost($key->id));
+            $costKey = $key->column.':'.$key->id;
+            $unitCost = $issuedCosts['lines'][(int) $line['item']->sales_invoice_item_id][$costKey]
+                ?? $issuedCosts['invoice'][$costKey]
+                ?? ($key->isGroup() ? $ledger->groupAverageCost($key->id) : $ledger->averageCost($key->id));
 
             $movement = $ledger->receive([
                 ...$key->attributes(),
@@ -643,30 +652,65 @@ class SalesReturnService
     }
 
     /**
-     * كلفة الوحدة التي خرج بها كل صنف مع الفاتورة: حركات الفاتورة نفسها (بلا طلبية) او سندات
-     * تسليم طلبيتها.
+     * كلفة الوحدة التي خرج بها كل صنف مع الفاتورة، من حركاتها نفسها (بلا طلبية، والتسوية) ومن
+     * سندات التسليم المرحّلة لطلبيتها فقط، صافية بعد العكس. تُطابق سطر الفاتورة: حركة الفاتورة
+     * بسطرها، وحركة السند بسطر الطلبية الذي سلّمه.
      *
-     * @return array<int, float> product_id => كلفة الوحدة بالعملة الاساسية
+     * @return array{lines: array<int, array<string, float>>, invoice: array<string, float>} سطر الفاتورة => [مفتاح الصنف => كلفة الوحدة]، وللفاتورة كلها
      */
     private function issuedUnitCosts(SalesInvoice $invoice): array
     {
-        $noteIds = DeliveryNote::query()
-            ->where(fn ($query) => $query
-                ->where('sales_invoice_id', $invoice->id)
-                ->when($invoice->sales_order_id, fn ($query) => $query->orWhere('sales_order_id', $invoice->sales_order_id)))
-            ->pluck('id');
+        $invoice->loadMissing('items');
+        $noteLines = collect();
 
-        return StockMovement::query()
-            ->whereIn('type', [StockMovementType::DELIVERY->value, StockMovementType::INVOICE_ADJUSTMENT->value])
+        if ($invoice->sales_order_id) {
+            $notes = (new DeliveryNote)->getTable();
+            $invoiceLines = $invoice->items->filter(fn ($item) => filled($item->sales_order_item_id))
+                ->mapWithKeys(fn ($item) => [(int) $item->sales_order_item_id => (int) $item->id]);
+
+            // سطر السند => سطر الفاتورة، عبر سطر الطلبية.
+            $noteLines = DeliveryNoteItem::query()
+                ->join($notes.' as notes', 'notes.id', '=', 'delivery_note_id')
+                ->where('notes.sales_order_id', $invoice->sales_order_id)
+                ->where('notes.status', InventoryDocumentStatus::POSTED->value())
+                ->whereNull('notes.deleted_at')
+                ->get([(new DeliveryNoteItem)->getTable().'.id', 'sales_order_item_id', 'delivery_note_id'])
+                ->mapWithKeys(fn ($line) => [(int) $line->id => ['note' => (int) $line->delivery_note_id, 'line' => $invoiceLines[(int) $line->sales_order_item_id] ?? null]]);
+        }
+
+        $movements = StockMovement::query()
+            ->whereIn('type', [StockMovementType::DELIVERY->value, StockMovementType::INVOICE_ADJUSTMENT->value, StockMovementType::REVERSAL->value])
             ->where(fn ($query) => $query
                 ->where(fn ($query) => $query->where('sourceable_type', $invoice->getMorphClass())->where('sourceable_id', $invoice->id))
-                ->orWhere(fn ($query) => $query->where('sourceable_type', (new DeliveryNote)->getMorphClass())->whereIn('sourceable_id', $noteIds)))
-            ->selectRaw('product_id, category_finish_id, SUM(total_cost) as cost, SUM(quantity) as quantity')
-            ->groupBy('product_id', 'category_finish_id')
-            ->get()
-            ->filter(fn ($row) => (float) $row->quantity != 0.0)
-            ->mapWithKeys(fn ($row) => [StockKey::from($row->toArray())->column.':'.StockKey::from($row->toArray())->id => round((float) $row->cost / (float) $row->quantity, 6)])
-            ->all();
+                ->orWhere(fn ($query) => $query->where('sourceable_type', (new DeliveryNote)->getMorphClass())->whereIn('sourceable_id', $noteLines->pluck('note')->unique()->values())))
+            ->get(['sourceable_type', 'source_line_id', 'product_id', 'category_finish_id', 'quantity', 'total_cost']);
+
+        // [الكلفة، الكمية] لكل مفتاح صنف: لكل سطر فاتورة، وللفاتورة كلها.
+        $byLine = [];
+        $whole = [];
+
+        foreach ($movements as $movement) {
+            $key = StockKey::from($movement->only(['product_id', 'category_finish_id']));
+            $costKey = $key->column.':'.$key->id;
+            $line = $movement->sourceable_type === $invoice->getMorphClass()
+                ? (int) $movement->source_line_id
+                : ($noteLines[(int) $movement->source_line_id]['line'] ?? null);
+            $cost = (float) $movement->total_cost;
+            $quantity = (float) $movement->quantity;
+
+            $whole[$costKey] = [($whole[$costKey][0] ?? 0) + $cost, ($whole[$costKey][1] ?? 0) + $quantity];
+
+            if ($line) {
+                $byLine[$line][$costKey] = [($byLine[$line][$costKey][0] ?? 0) + $cost, ($byLine[$line][$costKey][1] ?? 0) + $quantity];
+            }
+        }
+
+        $unit = fn (array $sums) => array_map(
+            fn (array $sum) => round($sum[0] / $sum[1], 6),
+            array_filter($sums, fn (array $sum) => round($sum[1], 4) != 0.0)
+        );
+
+        return ['lines' => array_map($unit, $byLine), 'invoice' => $unit($whole)];
     }
 
     /**
