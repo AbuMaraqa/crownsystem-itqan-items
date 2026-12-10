@@ -8,12 +8,14 @@ use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Entities\DeliveryNote;
 use Modules\Accounting\Entities\DeliveryNoteItem;
 use Modules\Accounting\Entities\PurchaseOrder;
+use Modules\Accounting\Entities\SalesInvoice;
 use Modules\Accounting\Entities\SalesOrder;
 use Modules\Accounting\Entities\StockMovement;
 use Modules\Accounting\Entities\WarehouseLocation;
 use Modules\Accounting\Enums\InventoryDocumentStatus;
 use Modules\Accounting\Enums\PurchaseOrderDeliveryType;
 use Modules\Accounting\Enums\PurchaseOrderStatus;
+use Modules\Accounting\Enums\SalesInvoiceStatus;
 use Modules\Accounting\Enums\SalesOrderStatus;
 use Modules\Accounting\Enums\StockMovementType;
 use Modules\Accounting\Services\Concerns\PostsInventoryJournal;
@@ -40,16 +42,24 @@ class DeliveryNoteService
 
     public function create(array $data): DeliveryNote
     {
-        return DB::transaction(function () use ($data) {
+        return $this->createNote($data, false);
+    }
+
+    /**
+     * @param  bool  $postedOnly  سند الفاتورة التلقائي: المتبقي بعد السندات المرحّلة وحدها
+     */
+    private function createNote(array $data, bool $postedOnly): DeliveryNote
+    {
+        return DB::transaction(function () use ($data, $postedOnly) {
             $order = $this->deliverableOrder((int) ($data['sales_order_id'] ?? 0));
             $header = $this->normalizeHeader($data, $order);
-            $items = $this->normalizeItems($order, $data['items'] ?? [], null);
+            $items = $this->normalizeItems($order, $data['items'] ?? [], null, $postedOnly);
 
             $header['reference_no'] = app(ReferenceNumberService::class)->generate('delivery_note', $header['delivery_date'], ['prefix' => 'DN']);
             $header['status'] = InventoryDocumentStatus::DRAFT->value();
             $header['created_by'] = $data['created_by'] ?? auth()->id();
 
-            $note = DeliveryNote::create(array_merge($header, $this->totals($items, $order, null)));
+            $note = DeliveryNote::create(array_merge($header, $this->totals($items, $order, null, $postedOnly)));
             $this->syncItems($note, $items);
 
             return $note->refresh()->load(self::RELATIONS);
@@ -58,11 +68,14 @@ class DeliveryNoteService
 
     public function update(DeliveryNote $note, array $data): DeliveryNote
     {
-        if (! $note->canBeEdited()) {
-            throw new DomainException(__('Only draft documents can be updated.'));
-        }
-
         return DB::transaction(function () use ($note, $data) {
+            // الفحص بعد القفل: نسخة قديمة من سند رُحِّل للتو لا تُعدَّل.
+            $note = DeliveryNote::query()->lockForUpdate()->findOrFail($note->id);
+
+            if (! $note->canBeEdited()) {
+                throw new DomainException(__('Only draft documents can be updated.'));
+            }
+
             $order = $this->deliverableOrder((int) $note->sales_order_id);
             $header = $this->normalizeHeader($data, $order);
             $items = $this->normalizeItems($order, $data['items'] ?? [], $note->id);
@@ -76,11 +89,13 @@ class DeliveryNoteService
 
     public function delete(DeliveryNote $note): void
     {
-        if (! $note->canBeEdited()) {
-            throw new DomainException(__('Only draft documents can be deleted.'));
-        }
-
         DB::transaction(function () use ($note) {
+            $note = DeliveryNote::query()->lockForUpdate()->findOrFail($note->id);
+
+            if (! $note->canBeEdited()) {
+                throw new DomainException(__('Only draft documents can be deleted.'));
+            }
+
             $note->items()->delete();
             $note->delete();
         });
@@ -103,7 +118,8 @@ class DeliveryNoteService
             }
 
             $order = $this->deliverableOrder((int) $note->sales_order_id, true);
-            $this->assertWithinOutstanding($order, $note->items, $note->id);
+            // سند الفاتورة التلقائي يسلّم ما لم تسلّمه السندات المرحّلة؛ المسودات لا تحجز شيئاً عنه.
+            $this->assertWithinOutstanding($order, $note->items, $note->id, filled($note->sales_invoice_id));
             $mainRows = array_values(array_filter($this->mainRows($order, $note->items, $note->id, true, $invoicedKg), fn (array $row) => $row['kg'] > 0));
             app(StockLevelService::class)->assertAvailable($note->warehouse_id, array_merge(
                 $note->items->map(fn (DeliveryNoteItem $item) => [
@@ -194,8 +210,16 @@ class DeliveryNoteService
                 throw new DomainException(__('Only posted documents can be cancelled.'));
             }
 
-            app(StockLedgerService::class)->reverse($note, now()->toDateString());
-            $this->voidInventoryJournal($note, __('Cancellation of').' '.$note->reference_no);
+            // الفاتورة ومرتجعاتها بُنيت على هذا التسليم: يُلغى السند مع الغاء فاتورته فقط (cancelForInvoice).
+            if ($this->orderIsInvoiced((int) $note->sales_order_id)) {
+                throw new DomainException(__('This delivery note belongs to an invoiced sales order. Cancel the invoice and its returns first.'));
+            }
+
+            // تاريخ واحد لعكس المخزون والقيد: تاريخ السند ان كانت فترته مفتوحة، والا اليوم.
+            $date = app(JournalEntryService::class)->postableDate($note->delivery_date->toDateString());
+
+            app(StockLedgerService::class)->reverse($note, $date);
+            $this->voidInventoryJournal($note, __('Cancellation of').' '.$note->reference_no, $date);
 
             $note->update([
                 'status' => InventoryDocumentStatus::CANCELLED->value(),
@@ -208,12 +232,13 @@ class DeliveryNoteService
     }
 
     /**
-     * يسلّم كل المتبقي من الطلبية بسند واحد مرحّل (عند ترحيل فاتورة المبيعات)؛ يُمنع ان
-     * لم تكفِ الكمية. يعيد null اذا لم يبقَ شيء؛ سندات المسودة تبقى لمرحّلها.
+     * يسلّم كل ما لم تسلّمه السندات المرحّلة بسند واحد مرحّل (عند ترحيل فاتورة المبيعات)؛ يُمنع
+     * ان لم تكفِ الكمية. يعيد null اذا لم يبقَ شيء. سند المسودة لا يحجز شيئاً، ولا يُرحَّل بعد
+     * ترحيل الفاتورة (deliverableOrder)، فلا تخرج البضاعة ولا كلفتها مرتين.
      */
     public function deliverOutstanding(SalesOrder $order, array $header, array $invoicedKg = []): ?DeliveryNote
     {
-        $items = $this->outstandingLines($order)
+        $items = $this->outstandingLines($order, null, true)
             ->filter(fn (array $line) => $line['outstanding'] > 0)
             ->map(fn (array $line) => [
                 'sales_order_item_id' => $line['sales_order_item_id'],
@@ -227,7 +252,7 @@ class DeliveryNoteService
             return null;
         }
 
-        $note = $this->create(array_merge($header, ['sales_order_id' => $order->id, 'items' => $items]));
+        $note = $this->createNote(array_merge($header, ['sales_order_id' => $order->id, 'items' => $items]), true);
 
         if (filled($header['sales_invoice_id'] ?? null)) {
             $note->update(['sales_invoice_id' => (int) $header['sales_invoice_id']]);
@@ -452,7 +477,61 @@ class DeliveryNoteService
             throw new DomainException(__('This sales order is shipped directly by the supplier and does not leave the warehouse.'));
         }
 
+        // بعد ترحيل الفاتورة خرج كل المتبقي معها؛ سند يدوي بعدها يُخرج البضاعة وكلفتها مرة ثانية.
+        if ($this->orderIsInvoiced($order->id)) {
+            throw new DomainException(__('This sales order is invoiced; its goods left with the invoice.'));
+        }
+
         return $order;
+    }
+
+    /**
+     * للطلبية فاتورة مرحّلة؛ المرتجع المرحّل لا يكون الا على فاتورة مرحّلة (الغاؤها يُمنع معه).
+     */
+    private function orderIsInvoiced(int $orderId): bool
+    {
+        return SalesInvoice::query()
+            ->where('sales_order_id', $orderId)
+            ->where('status', SalesInvoiceStatus::POSTED->value())
+            ->exists();
+    }
+
+    /**
+     * سندات تسليم مرحّلة على الطلبية: سطورها المسلَّمة ونوع تنفيذها لا يتغيران.
+     */
+    public function hasPostedNotes(SalesOrder $order): bool
+    {
+        return DeliveryNote::query()
+            ->where('sales_order_id', $order->id)
+            ->where('status', InventoryDocumentStatus::POSTED->value())
+            ->exists();
+    }
+
+    /**
+     * كل ما سلّمته سندات مرحّلة بقي في الطلبية: السطر (او القطعة) موجود بالصنف نفسه، وكميته لا
+     * تقل عن المسلَّم. يُستدعى بعد حفظ سطور الطلبية داخل معاملتها، فالرفض يعيدها كما كانت.
+     */
+    public function assertDeliveredLinesKept(SalesOrder $order): void
+    {
+        $order->unsetRelation('items');
+        $plan = $this->outstandingLines($order, null, true)->keyBy('key');
+
+        $delivered = DeliveryNoteItem::query()
+            ->join(config('accounting.table_prefix').'delivery_notes as notes', 'notes.id', '=', 'delivery_note_id')
+            ->where('notes.sales_order_id', $order->id)
+            ->where('notes.status', InventoryDocumentStatus::POSTED->value())
+            ->whereNull('notes.deleted_at')
+            ->select('sales_order_item_id', 'sales_order_item_piece_id', 'product_id')
+            ->distinct()
+            ->get();
+
+        foreach ($delivered as $row) {
+            $line = $plan->get($row->sales_order_item_piece_id ? 'piece:'.$row->sales_order_item_piece_id : 'item:'.$row->sales_order_item_id);
+
+            if (! $line || (int) $line['product_id'] !== (int) $row->product_id || $line['delivered'] > $line['ordered'] + 0.00005) {
+                throw new DomainException(__('Delivered lines cannot be removed, changed to another item or reduced below the delivered quantity.'));
+            }
+        }
     }
 
     private function normalizeHeader(array $data, SalesOrder $order): array
@@ -477,9 +556,9 @@ class DeliveryNoteService
         ];
     }
 
-    private function normalizeItems(SalesOrder $order, array $items, ?int $exceptNoteId): array
+    private function normalizeItems(SalesOrder $order, array $items, ?int $exceptNoteId, bool $postedOnly = false): array
     {
-        $plan = $this->outstandingLines($order, $exceptNoteId)->keyBy('key');
+        $plan = $this->outstandingLines($order, $exceptNoteId, $postedOnly)->keyBy('key');
         $averageCosts = app(StockLedgerService::class);
         $normalized = [];
 
@@ -538,9 +617,9 @@ class DeliveryNoteService
     /**
      * @param  Collection<int, DeliveryNoteItem>  $items
      */
-    private function assertWithinOutstanding(SalesOrder $order, Collection $items, int $noteId): void
+    private function assertWithinOutstanding(SalesOrder $order, Collection $items, int $noteId, bool $postedOnly = false): void
     {
-        $plan = $this->outstandingLines($order, $noteId)->keyBy('key');
+        $plan = $this->outstandingLines($order, $noteId, $postedOnly)->keyBy('key');
 
         foreach ($items as $item) {
             $key = $item->sales_order_item_piece_id ? 'piece:'.$item->sales_order_item_piece_id : 'item:'.$item->sales_order_item_id;
@@ -580,10 +659,10 @@ class DeliveryNoteService
             ->all();
     }
 
-    private function totals(array $items, SalesOrder $order, ?int $exceptNoteId): array
+    private function totals(array $items, SalesOrder $order, ?int $exceptNoteId, bool $postedOnly = false): array
     {
         // تقدير حتى الترحيل: الترحيل يضع كلفة الخروج الفعلية.
-        $main = collect($this->mainRows($order, $items, $exceptNoteId, false))
+        $main = collect($this->mainRows($order, $items, $exceptNoteId, $postedOnly))
             ->sum(fn (array $row) => round($row['kg'] * ($row['key']->isGroup() ? app(StockLedgerService::class)->groupAverageCost($row['key']->id) : app(StockLedgerService::class)->averageCost($row['key']->id)), 4));
 
         return [
