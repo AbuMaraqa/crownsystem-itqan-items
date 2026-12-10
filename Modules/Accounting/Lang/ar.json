@@ -506,6 +506,7 @@
     "The customer of an order invoice is the customer of its sales order.": "زبون فاتورة الطلبية هو زبون طلبية البيع نفسها.",
     "The sales order and the customer of an invoice cannot be changed.": "لا يمكن تغيير طلبية البيع أو الزبون في الفاتورة.",
     "Date the invoice in the period of its delivery (:date) so its revenue and cost fall in the same period.": "أرِّخ الفاتورة في فترة تسليمها (:date) ليقع إيرادها وتكلفتها في الفترة نفسها.",
+    "Enter the actual weight of line :line (:item) before posting.": "أدخل الوزن الفعلي للسطر :line (:item) قبل الترحيل.",
     "Sales order must have at least one item.": "يجب أن تحتوي طلبية البيع على صنف واحد على الأقل.",
     "Sales quotation item quantity must be greater than zero.": "يجب أن تكون كمية صنف عرض سعر البيع أكبر من صفر.",
     "Sales quotation item price cannot be negative.": "لا يمكن أن يكون سعر صنف عرض سعر البيع سالبًا.",

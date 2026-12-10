@@ -500,7 +500,10 @@ class InvoiceStockFlowTest extends TestCase
 
     // ---------------------------------------------------------------- helpers
 
-    public function test_a_weight_line_without_actual_weight_has_zero_amount_and_still_moves_its_stock(): void
+    /**
+     * الشراء بلا وزن فعلي يُدخل القطع بمبلغ صفر؛ البيع بلا وزن فعلي لا يُرحَّل (قرار صاحب النظام).
+     */
+    public function test_a_weight_line_without_actual_weight_is_bought_at_zero_amount_but_not_sold(): void
     {
         [$group, $piece] = $this->colourItem('WZ1');
         $simple = $this->product('مقبض', 'QZ1');
@@ -522,14 +525,25 @@ class InvoiceStockFlowTest extends TestCase
         $this->assertSame(90.0, (float) $piece->refresh()->stock_weight);
         $this->assertSame(100.0, $this->balance($this->warehouseAccount()));
 
-        $sale = $this->postSalesInvoice([
+        $sales = app(SalesInvoiceService::class);
+        $sale = $sales->create($this->invoiceData($this->customer, [
             ['product_id' => null, 'category_finish_id' => $group->id, 'unit_price' => 5, 'pieces' => [['product_id' => $piece->id, 'piece_count' => 4]]],
             ['product_id' => $simple->id, 'quantity' => 1, 'unit_price' => 70],
-        ]);
+        ]));
 
-        $this->assertSame(70.0, (float) $sale->total_amount);
-        $this->assertSame(6.0, app(StockLedgerService::class)->onHand($piece->id));
-        $this->assertSame(54.0, (float) $piece->refresh()->stock_weight);
+        try {
+            $sales->post($sale);
+            $this->fail('A weight line without an actual weight must not be posted.');
+        } catch (DomainException $exception) {
+            $this->assertSame(__('Enter the actual weight of line :line (:item) before posting.', [
+                'line' => 1,
+                'item' => $sale->items->firstWhere('category_finish_id', $group->id)->description,
+            ]), $exception->getMessage());
+        }
+
+        $this->assertSame(SalesInvoiceStatus::DRAFT, $sale->refresh()->status);
+        $this->assertSame(10.0, app(StockLedgerService::class)->onHand($piece->id));
+        $this->assertSame(90.0, (float) $piece->refresh()->stock_weight);
     }
 
     /* ---------- سطر مجموعة السعر (المرحلة 2): لا صنف رئيسي، كل لون يتحرك بقطعه وكلفته ---------- */

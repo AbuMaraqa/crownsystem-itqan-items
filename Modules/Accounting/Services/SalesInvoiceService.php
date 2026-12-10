@@ -274,7 +274,13 @@ class SalesInvoiceService
                 throw new DomainException(__('Only draft sales invoices can be posted.'));
             }
 
-            if ($invoice->items->isEmpty() || (float) $invoice->total_amount <= 0) {
+            if ($invoice->items->isEmpty()) {
+                throw new DomainException(__('Sales invoice must have at least one item before posting.'));
+            }
+
+            $this->assertWeightLinesWeighed($invoice);
+
+            if ((float) $invoice->total_amount <= 0) {
                 throw new DomainException(__('Sales invoice must have at least one item before posting.'));
             }
 
@@ -374,6 +380,26 @@ class SalesInvoiceService
             'status' => ($order->prepared_at ? SalesOrderStatus::PREPARING : SalesOrderStatus::CONFIRMED)->value(),
             'invoiced_at' => null,
         ]);
+    }
+
+    /**
+     * قرار صاحب النظام: سطر الوزن بقطعه وبلا وزن فعلي مبلغه صفر وتخرج قطعه من المخزن، فلا يُرحَّل.
+     * المسودة تُحفظ بدونه. سطر الوزن القديم بلا قطع كميته هي وزنه فلا يدخل هنا.
+     */
+    private function assertWeightLinesWeighed(SalesInvoice $invoice): void
+    {
+        $invoice->loadMissing(['items.product', 'items.pieces']);
+
+        foreach ($invoice->items->sortBy('id')->values() as $index => $item) {
+            $isWeight = GridLine::isWeight($item->only(['product_id', 'category_finish_id']), $item->product);
+
+            if ($isWeight && $item->pieces->isNotEmpty() && (float) $item->actual_weight <= 0) {
+                throw new DomainException(__('Enter the actual weight of line :line (:item) before posting.', [
+                    'line' => $index + 1,
+                    'item' => $item->description,
+                ]));
+            }
+        }
     }
 
     /**

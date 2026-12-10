@@ -20,6 +20,7 @@ use Modules\Accounting\Entities\StockBalance;
 use Modules\Accounting\Entities\StockMovement;
 use Modules\Accounting\Entities\Warehouse;
 use Modules\Accounting\Enums\AccountingPeriodStatus;
+use Modules\Accounting\Enums\SalesInvoiceStatus;
 use Modules\Accounting\Enums\SalesOrderStatus;
 use Modules\Accounting\Enums\StockMovementType;
 use Modules\Accounting\Services\DeliveryNoteService;
@@ -33,7 +34,6 @@ use Modules\Accounting\Services\SalesReturnService;
 use Modules\Accounting\Services\StockAdjustmentService;
 use Modules\Accounting\Services\StockLedgerService;
 use Modules\Accounting\Services\StockLevelService;
-use Modules\Accounting\Services\StockTransferService;
 use Modules\Accounting\tests\Feature\Concerns\PriceGroupFixtures;
 use Modules\Core\Entities\Currency;
 use Modules\Core\Entities\User;
@@ -193,21 +193,45 @@ class WeightLineStockTest extends TestCase
         $this->assertSame(0.0, $this->totalBalance());
     }
 
-    public function test_selling_with_an_empty_actual_leaves_the_main_item_and_books_no_cost(): void
+    /**
+     * قرار صاحب النظام: سطر وزن بلا وزن فعلي لا يُرحَّل (كان يُخرج قطعه بإيراد صفر)؛ المسودة تُحفظ بدونه.
+     */
+    public function test_a_weight_line_without_an_actual_weight_is_saved_as_draft_but_not_posted(): void
     {
         $this->buy(actual: 8, price: 11);
 
-        // المستند بلا مبلغ يُرفض عند الترحيل، فمعه سطر خدمة بلا اثر على المخزون.
         $service = $this->product('خدمة', ['item_type' => 'service']);
         $sales = app(SalesInvoiceService::class);
-        $sales->post($sales->create($this->invoiceData($this->customer, [
-            $this->weightLine(null, 20),
+        $draft = $sales->create($this->invoiceData($this->customer, [
             ['product_id' => $service->id, 'quantity' => 1, 'unit_price' => 10],
-        ])));
+            $this->weightLine(null, 20),
+        ]));
+        $line = $draft->items()->whereNotNull('category_finish_id')->sole();
 
+        try {
+            $sales->post($draft);
+            $this->fail('A weight line without an actual weight must not be posted.');
+        } catch (DomainException $exception) {
+            $this->assertSame(__('Enter the actual weight of line :line (:item) before posting.', ['line' => 2, 'item' => $line->description]), $exception->getMessage());
+        }
+
+        $this->assertSame(SalesInvoiceStatus::DRAFT, $draft->refresh()->status);
         $this->assertMain(kg: 8, value: 88);
-        $this->assertSame(0.0, $this->onHand($this->piece));
+        $this->assertSame(1.0, $this->onHand($this->piece));
         $this->assertSame(0.0, $this->balance($this->cogsAccount()));
+        $this->assertSame(0.0, $this->totalBalance());
+
+        // فاتورة الطلبية تمر بالترحيل نفسه.
+        $order = $this->salesOrder();
+
+        try {
+            $this->invoiceSalesOrder($order, actual: null, price: 20);
+            $this->fail('An order invoice with a weight line without an actual weight must not be posted.');
+        } catch (DomainException $exception) {
+            $this->assertSame(__('Enter the actual weight of line :line (:item) before posting.', ['line' => 1, 'item' => $order->items->first()->description]), $exception->getMessage());
+        }
+
+        $this->assertSame(1.0, $this->onHand($this->piece));
         $this->assertSame(0.0, $this->totalBalance());
     }
 
@@ -717,7 +741,7 @@ class WeightLineStockTest extends TestCase
     {
         return [
             'product_id' => null,
-                'category_finish_id' => $this->group->id,
+            'category_finish_id' => $this->group->id,
             'quantity' => $actual ?? 0,
             'actual_weight' => $actual,
             'unit_price' => $price,
