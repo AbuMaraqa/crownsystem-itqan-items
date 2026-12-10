@@ -5,12 +5,13 @@ namespace Modules\Accounting\Providers;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
 use Modules\Accounting\Console\Commands\RebuildStockAlerts;
+use Modules\Accounting\Console\Commands\ReconcileInventory;
 use Modules\Accounting\Console\Commands\SetupInventoryAccounts;
 use Modules\Accounting\Observers\StockLimitObserver;
-use Modules\Items\Entities\Product;
 use Modules\Core\Services\SidebarGroup;
 use Modules\Core\Services\SidebarItem;
 use Modules\Core\Services\SidebarService;
+use Modules\Items\Entities\Product;
 
 /**
  * المخازن: مسارات الصفحات وترجماتها وقائمتها الجانبية في ملفات خاصة بها،
@@ -27,7 +28,7 @@ class InventoryServiceProvider extends ServiceProvider
         }
 
         if ($this->app->runningInConsole()) {
-            $this->commands([SetupInventoryAccounts::class, RebuildStockAlerts::class]);
+            $this->commands([SetupInventoryAccounts::class, RebuildStockAlerts::class, ReconcileInventory::class]);
         }
 
         Product::observe(StockLimitObserver::class);
