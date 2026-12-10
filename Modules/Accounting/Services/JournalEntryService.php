@@ -4,6 +4,7 @@ namespace Modules\Accounting\Services;
 
 use DomainException;
 use Illuminate\Support\Facades\DB;
+use Modules\Accounting\Entities\Account;
 use Modules\Accounting\Entities\AccountBalance;
 use Modules\Accounting\Entities\AccountingPeriod;
 use Modules\Accounting\Entities\JournalEntry;

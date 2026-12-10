@@ -21,6 +21,7 @@ use Modules\Accounting\Support\GridLine;
 use Modules\Accounting\Support\ItemsGrid;
 use Modules\Accounting\Support\WeightPieces;
 use Modules\Core\Services\ReferenceNumberService;
+use Modules\Items\Entities\Product;
 use Modules\Items\Support\ProductSearch;
 
 class PurchaseInvoiceService
