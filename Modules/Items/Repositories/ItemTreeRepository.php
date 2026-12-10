@@ -3,14 +3,19 @@
 namespace Modules\Items\Repositories;
 
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Modules\Accounting\Services\StockLevelService;
+use Modules\Accounting\Support\Number;
 use Modules\Core\Repositories\BaseEloquentRepository;
 use Modules\Core\Support\Search\TextNormalizer;
 use Modules\Items\Entities\Category;
+use Modules\Items\Entities\CategoryFinish;
 use Modules\Items\Entities\Product;
 use Modules\Items\Repositories\Contracts\ItemTreeRepositoryInterface;
 use Modules\Items\Services\ItemTreeService;
 use Modules\Items\Support\CategorySearch;
+use Modules\Items\Support\KgPriceResolver;
+use Modules\Items\Support\PriceGroupSearch;
 use Modules\Items\Support\ProductSearch;
 use Modules\Items\Support\Search\SearchFilters;
 use Modules\Items\Support\Search\SearchHighlighter;
@@ -18,8 +23,12 @@ use Modules\Items\Support\Search\SearchQuery;
 
 /**
  * قراءات شجرة الاصناف كما في النظام القديم: الشجرة تُحمَّل عند الطلب (لا تُجلب فروع تصنيف ولا
- * اصنافه ولا ألوان صنف الا عند فتحها)، وجدول العقدة المختارة (العقدة نفسها صف داكن ثم ابناؤها)،
- * والبحث، ونافذة الكمية. الشجرة: التصنيف ← الصنف (المقطع) ← أصناف ألوانه (parent_id).
+ * ألوانه ولا اصنافه الا عند فتحها)، وجدول العقدة المختارة (العقدة نفسها صف داكن ثم ابناؤها)،
+ * والبحث، ونافذة الكمية.
+ *
+ * اللون قبل المقطع (قرار صاحب النظام 2026-12-10): التصنيف ← ألوانه (لون التصنيف، برصيد الكغم
+ * وسعره) ← أصناف ذلك اللون، والمقطع بلا لون تحت «بلا لون». ما ليس في لون من ألوان التصنيف
+ * (اصناف الكمية، وصنف الوزن بلا لون ولا قياس قطعة) يبقى تحت التصنيف مباشرة.
  */
 class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepositoryInterface
 {
@@ -41,17 +50,23 @@ class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepos
     public function children(int $categoryId, int $limit): array
     {
         if (! Category::query()->whereKey($categoryId)->exists()) {
-            return ['categories' => [], 'products' => [], 'has_more' => false];
+            return ['categories' => [], 'colours' => [], 'products' => [], 'has_more' => false];
         }
 
         $products = $this->categoryProductsQuery($categoryId)->limit($limit + 1)->get();
         $coloured = $this->tree->colouredIds($products->modelKeys());
+        $groups = $this->categoryGroups($categoryId);
+        $summaries = $this->groupSummaries($groups->modelKeys());
 
         return [
             'categories' => $this->categoryQuery()
                 ->where('parent_id', $categoryId)
                 ->get()
                 ->map(fn (Category $child): array => $this->categoryNode($child))
+                ->values()
+                ->all(),
+            'colours' => $groups
+                ->map(fn (CategoryFinish $group): array => $this->groupNode($group, $summaries))
                 ->values()
                 ->all(),
             'products' => $products->take($limit)
@@ -75,8 +90,44 @@ class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepos
             ->all();
     }
 
-    public function nodeRows(?int $categoryId, ?int $productId, int $limit): array
+    public function groupItems(int $groupId, int $limit): array
     {
+        $items = $this->groupItemsQuery($groupId)->limit($limit + 1)->get();
+
+        return [
+            'items' => $items->take($limit)
+                ->map(fn (Product $item): array => [
+                    'id' => (int) $item->id,
+                    'sku' => $item->sku,
+                    'name' => $item->name,
+                    'parent_id' => $item->parent_id ? (int) $item->parent_id : null,
+                ])
+                ->values()
+                ->all(),
+            'has_more' => $items->count() > $limit,
+        ];
+    }
+
+    public function nodeRows(?int $categoryId, ?int $productId, int $limit, ?int $groupId = null): array
+    {
+        if ($groupId) {
+            $group = CategoryFinish::query()->with(['category.translations', 'finish'])->find($groupId);
+
+            if (! $group) {
+                return ['rows' => [], 'has_more' => false];
+            }
+
+            $items = $this->groupItemsQuery($group->id)->limit($limit + 1)->get();
+
+            return [
+                'rows' => [
+                    $this->groupRow($group, $this->groupSummaries([$group->id]), header: true),
+                    ...$items->take($limit)->map(fn (Product $item): array => $this->productRow($item))->all(),
+                ],
+                'has_more' => $items->count() > $limit,
+            ];
+        }
+
         if ($productId) {
             $item = Product::query()->with('translations')->whereNull('parent_id')->find($productId);
 
@@ -102,6 +153,8 @@ class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepos
         }
 
         $children = $this->categoryQuery()->where('parent_id', $category->id)->get();
+        $groups = $this->categoryGroups($category->id);
+        $summaries = $this->groupSummaries($groups->modelKeys());
         $products = $this->categoryProductsQuery($category->id)->limit($limit + 1)->get();
         $coloured = $this->tree->colouredIds($products->modelKeys());
 
@@ -109,6 +162,7 @@ class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepos
             'rows' => [
                 $this->categoryRow($category, header: true),
                 ...$children->map(fn (Category $child): array => $this->categoryRow($child))->all(),
+                ...$groups->map(fn (CategoryFinish $group): array => $this->groupRow($group, $summaries))->all(),
                 ...$products->take($limit)->map(fn (Product $product): array => $this->productRow($product, hasColours: isset($coloured[(int) $product->id])))->all(),
             ],
             'has_more' => $products->count() > $limit,
@@ -133,6 +187,19 @@ class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepos
 
         foreach ($categories as $category) {
             $rows[] = $this->categoryRow($category, query: $query);
+        }
+
+        // ألوان التصنيفات (اللون او رقمه او التصنيف)، كما في البحث باللون اولاً؛ كلها بالوزن.
+        if ($filters->pricingType !== 'simple' && $filters->active === null) {
+            $groupIds = array_column(PriceGroupSearch::search($query->raw, 10, $filters->categoryIds), 'id');
+            $groups = CategoryFinish::query()->with(['category.translations', 'finish'])->whereIn('id', $groupIds)->get()->keyBy('id');
+            $summaries = $this->groupSummaries($groupIds);
+
+            foreach ($groupIds as $groupId) {
+                if ($group = $groups->get($groupId)) {
+                    $rows[] = $this->groupRow($group, $summaries, query: $query, withCategory: true);
+                }
+            }
         }
 
         // أصناف الألوان ليست في الفهرس: يظهر صنفها، ومنه تُفتح ألوانه.
@@ -257,16 +324,126 @@ class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepos
     }
 
     /**
-     * اصناف التصنيف في الشجرة: الأصناف نفسها، لا أصناف ألوانها (تُفتح تحت صنفها).
+     * اصناف التصنيف التي تظهر تحته مباشرة: ما ليس في لون من ألوانه. المقطع الذي في «بلا لون»
+     * يظهر تحت ذلك اللون، والمقطع الذي له ألوان في التصنيف تظهر ألوانه تحت ألوان التصنيف.
      */
     private function categoryProductsQuery(int $categoryId): Builder
     {
+        $products = (new Product)->getTable();
+        $groups = (new CategoryFinish)->getTable();
+        $categoryGroups = fn ($query) => $query->select('id')->from($groups)->where('category_id', $categoryId);
+
         return Product::query()
             ->select(['id', 'sku', 'barcode', 'parent_id', 'pricing_type', 'is_active'])
             ->with('translations:id,product_id,locale,name')
             ->whereNull('parent_id')
             ->whereHas('categories', fn ($query) => $query->where((new Category)->getTable().'.id', $categoryId))
+            ->where(fn (Builder $query) => $query->whereNull('category_finish_id')->orWhereNotIn('category_finish_id', $categoryGroups))
+            ->whereNotExists(fn ($query) => $query->selectRaw('1')
+                ->from($products.' as child')
+                ->whereColumn('child.parent_id', $products.'.id')
+                ->whereNull('child.deleted_at')
+                ->whereIn('child.category_finish_id', $categoryGroups))
             ->catalogOrder();
+    }
+
+    /**
+     * ألوان التصنيف (لون التصنيف) بأرقامها، و«بلا لون» آخرها.
+     *
+     * @return Collection<int, CategoryFinish>
+     */
+    private function categoryGroups(int $categoryId): Collection
+    {
+        return CategoryFinish::query()
+            ->with(['category.translations', 'finish'])
+            ->where('category_id', $categoryId)
+            ->get()
+            ->sortBy(fn (CategoryFinish $group): array => [$group->finish?->is_system ? 1 : 0, $group->number ?? PHP_INT_MAX, $group->id])
+            ->values();
+    }
+
+    /**
+     * أصناف اللون (ألوان المقاطع، والمقطع بلا ألوان في «بلا لون»)، المعطّل منها ايضاً.
+     */
+    private function groupItemsQuery(int $groupId): Builder
+    {
+        return PriceGroupSearch::memberQuery([$groupId], activeOnly: false)
+            ->select(['id', 'sku', 'barcode', 'parent_id', 'pricing_type', 'is_active'])
+            ->with('translations:id,product_id,locale,name')
+            ->catalogOrder();
+    }
+
+    /**
+     * عدد أصناف كل لون، ورصيد كيلوه (StockLevelService::groupLevels) وسعر الكيلو في القائمة العامة
+     * (KgPriceResolver::listed)، منسّقة للعرض.
+     *
+     * @param  array<int, int>  $groupIds
+     * @return array<int, array{items: int, weight: string, price: string}>
+     */
+    private function groupSummaries(array $groupIds): array
+    {
+        if ($groupIds === []) {
+            return [];
+        }
+
+        $counts = PriceGroupSearch::memberQuery($groupIds, activeOnly: false)
+            ->toBase()
+            ->selectRaw('category_finish_id, COUNT(*) as items')
+            ->groupBy('category_finish_id')
+            ->pluck('items', 'category_finish_id');
+        $levels = app(StockLevelService::class)->groupLevels($groupIds);
+        $prices = KgPriceResolver::listed($groupIds);
+
+        return collect($groupIds)->mapWithKeys(fn (int $id): array => [$id => [
+            'items' => (int) ($counts[$id] ?? 0),
+            'weight' => Number::quantity($levels[$id]['weight'] ?? 0),
+            'price' => Number::money($prices[$id] ?? 0),
+        ]])->all();
+    }
+
+    /**
+     * @param  array<int, array{items: int, weight: string, price: string}>  $summaries
+     * @return array<string, mixed>
+     */
+    private function groupNode(CategoryFinish $group, array $summaries): array
+    {
+        return [
+            'id' => (int) $group->id,
+            'code' => $group->code(),
+            'name' => (string) $group->finish?->name,
+            'is_active' => (bool) $group->is_active,
+            ...($summaries[(int) $group->id] ?? ['items' => 0, 'weight' => '0', 'price' => '0']),
+        ];
+    }
+
+    /**
+     * صف لون التصنيف في الجدول: رقمه (00448-1) واسم اللون، وفي البحث «التصنيف — اللون».
+     *
+     * @param  array<int, array{items: int, weight: string, price: string}>  $summaries
+     * @return array<string, mixed>
+     */
+    private function groupRow(CategoryFinish $group, array $summaries, bool $header = false, ?SearchQuery $query = null, bool $withCategory = false): array
+    {
+        $node = $this->groupNode($group, $summaries);
+        $name = $withCategory || $header ? $group->label() : $node['name'];
+
+        return [
+            'key' => 'g'.$group->id,
+            'kind' => 'colour',
+            'id' => (int) $group->id,
+            'sku' => $node['code'],
+            'barcode' => null,
+            'name' => $name,
+            'parent_id' => null,
+            'category_id' => (int) $group->category_id,
+            'is_header' => $header,
+            'has_colours' => false,
+            'is_colour' => false,
+            'is_inactive' => ! $node['is_active'],
+            'html' => $query ? $this->highlightedCells($node['code'], null, $name, $query) : null,
+            'matched_in' => null,
+            'group' => ['items' => $node['items'], 'weight' => $node['weight'], 'price' => $node['price']],
+        ];
     }
 
     private function coloursQuery(int $productId): Builder
@@ -298,6 +475,8 @@ class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepos
             'is_inactive' => $query !== null && (int) $product->is_active === 0,
             'html' => $query ? $this->highlightedCells($product->sku, $product->barcode, $product->name, $query) : null,
             'matched_in' => $query ? $this->matchedIn($product, $query) : null,
+            'category_id' => null,
+            'group' => null,
         ];
     }
 
@@ -322,6 +501,8 @@ class ItemTreeRepository extends BaseEloquentRepository implements ItemTreeRepos
             'is_inactive' => false,
             'html' => $query ? $this->highlightedCells($category->code, null, $name, $query) : null,
             'matched_in' => null,
+            'category_id' => (int) $category->id,
+            'group' => null,
         ];
     }
 

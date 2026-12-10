@@ -2,15 +2,17 @@
 import { computed } from 'vue';
 
 import { t } from '@/lib/i18n';
-import { MinusSmall, MoreVertical, PlusSmall } from '@/lib/icons';
+import { MinusSmall, MoreVertical, Palette, PlusSmall } from '@/lib/icons';
 
-import type { TreeCategory } from './types';
+import type { TreeCategory, TreeGroupItem } from './types';
 import { useItemTree } from './useItemTree';
 
 /**
- * A category of the items tree with its number and name, as in the old system; under it its
- * sub-categories then its items, and an item opens on its colour items. Right-click or the ⋮ button
- * opens the node's menu; a double click opens its card (a colour item: its item's card, on the colours).
+ * A category of the items tree with its number and name, as in the old system. Colour comes before
+ * the item: under a category its sub-categories, then its colours (category × colour, with their kg
+ * stock; the kg price on hover), each opening on its colour items, then the items in none of its
+ * colours. Right-click or the ⋮ button opens the node's menu; a double click opens its card (a
+ * colour item: its item's card, on the colours; a colour: its category's page).
  */
 defineOptions({ name: 'ItemTreeCategory' });
 
@@ -26,6 +28,12 @@ const rowClass = (key: string): string[] => [
     'group flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 select-none transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-300',
     tree.activeNode.value === key ? 'bg-brand-500 text-white' : 'text-ink hover:bg-brand-50 dark:hover:bg-brand-500/10',
 ];
+
+/** A colour item is edited on its item's card (colours tab); a profile of «بلا لون» on its own. */
+function openGroupItem(item: TreeGroupItem): void {
+    if (item.parent_id) actions.openItemCard(item.parent_id, 'variations');
+    else actions.openItemCard(item.id);
+}
 
 function onKey(event: KeyboardEvent, open: () => void, card: () => void): void {
     if (event.key === 'Enter') card();
@@ -71,6 +79,74 @@ function onKey(event: KeyboardEvent, open: () => void, card: () => void): void {
 
         <div v-if="expanded && branch" role="group">
             <ItemTreeCategory v-for="child in branch.categories" :key="`c${child.id}`" :node="child" :level="level + 1" />
+
+            <!-- The category's colours, then under each the colour items of that colour. -->
+            <div v-for="colour in branch.colours" :key="`g${colour.id}`">
+                <div
+                    :class="[rowClass(`g${colour.id}`), 'py-0.5', { 'opacity-60': !colour.is_active }]"
+                    :style="indent(level + 1)"
+                    tabindex="0"
+                    role="treeitem"
+                    :aria-expanded="tree.expandedGroups.value.has(colour.id)"
+                    :title="`${t('Kg price')}: ${colour.price}`"
+                    @click="tree.toggleGroup(colour.id, node.id)"
+                    @dblclick="actions.openGroupPage(node.id)"
+                    @contextmenu.prevent.stop="actions.openMenu($event, 'group', colour.id)"
+                    @keydown="onKey($event, () => tree.toggleGroup(colour.id, node.id), () => actions.openGroupPage(node.id))"
+                >
+                    <span class="inline-flex size-4 shrink-0 items-center justify-center rounded-sm border border-current/30 opacity-70">
+                        <span v-if="tree.loading.value.has(`g${colour.id}`)" class="size-2.5 animate-spin rounded-full border border-current border-e-transparent" />
+                        <MinusSmall v-else-if="tree.expandedGroups.value.has(colour.id)" class="size-3.5" />
+                        <PlusSmall v-else class="size-3.5" />
+                    </span>
+                    <Palette class="size-4 shrink-0 opacity-70" />
+                    <bdi class="shrink-0 font-mono text-xs opacity-70" dir="ltr">{{ colour.code }}</bdi>
+                    <span class="min-w-0 flex-1 truncate font-medium">{{ colour.name }}</span>
+                    <span class="shrink-0 text-[11px] tabular-nums opacity-70">{{ colour.weight }} {{ t('kg') }}</span>
+                    <button
+                        type="button"
+                        data-node-menu
+                        class="inline-flex size-6 shrink-0 items-center justify-center rounded opacity-60 hover:bg-black/10 hover:opacity-100 focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-70"
+                        :aria-label="t('Actions')"
+                        @click.stop="actions.openMenu($event, 'group', colour.id)"
+                    >
+                        <MoreVertical class="size-4" />
+                    </button>
+                </div>
+
+                <template v-if="tree.expandedGroups.value.has(colour.id) && tree.groupItems.get(colour.id)">
+                    <div
+                        v-for="item in tree.groupItems.get(colour.id)!.items"
+                        :key="`gi${item.id}`"
+                        :class="[rowClass(`p${item.id}`), 'py-0.5 text-[13px]']"
+                        :style="indent(level + 2)"
+                        tabindex="0"
+                        role="treeitem"
+                        :title="t('Double-click to open the item card')"
+                        @click="tree.selectProduct(item.id, { groupId: colour.id, categoryId: node.id })"
+                        @dblclick="openGroupItem(item)"
+                        @contextmenu.prevent.stop="actions.openMenu($event, 'product', item.id)"
+                        @keydown="onKey($event, () => tree.selectProduct(item.id, { groupId: colour.id, categoryId: node.id }), () => openGroupItem(item))"
+                    >
+                        <span class="w-4 shrink-0 text-center opacity-40" aria-hidden="true">┄</span>
+                        <bdi class="shrink-0 font-mono text-xs opacity-70" dir="ltr">{{ item.sku }}</bdi>
+                        <span class="min-w-0 flex-1 truncate">{{ item.name }}</span>
+                        <button
+                            type="button"
+                            data-node-menu
+                            class="inline-flex size-6 shrink-0 items-center justify-center rounded opacity-60 hover:bg-black/10 hover:opacity-100 focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-70"
+                            :aria-label="t('Actions')"
+                            @click.stop="actions.openMenu($event, 'product', item.id)"
+                        >
+                            <MoreVertical class="size-4" />
+                        </button>
+                    </div>
+                    <p v-if="!tree.groupItems.get(colour.id)!.items.length" class="py-0.5 text-xs text-muted" :style="indent(level + 2)">{{ t('No items in this colour yet.') }}</p>
+                    <button v-if="tree.groupItems.get(colour.id)!.has_more" type="button" class="block py-0.5 text-xs font-medium text-brand-600 hover:underline dark:text-brand-400" :style="{ paddingInlineStart: `${0.375 + (level + 2) * 1.1 + 1.4}rem` }" @click="tree.showMoreInGroup(colour.id)">
+                        {{ t('Show more') }}
+                    </button>
+                </template>
+            </div>
 
             <div v-for="product in branch.products" :key="`p${product.id}`">
                 <div

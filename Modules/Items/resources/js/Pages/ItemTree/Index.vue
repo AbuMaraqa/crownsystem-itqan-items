@@ -7,7 +7,7 @@ import PageHeader from '@/Components/ui/PageHeader.vue';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
 import { confirm } from '@/lib/confirm';
 import { can, t } from '@/lib/i18n';
-import { Layers, MoreVertical, Package, Pencil, Plus, Returns, Search, Settings, Tag, Users, X } from '@/lib/icons';
+import { Layers, MoreVertical, Package, Palette, Pencil, Plus, Returns, Search, Settings, Tag, Users, X } from '@/lib/icons';
 import { route } from '@/lib/route';
 
 import CategoryCardModal from './parts/CategoryCardModal.vue';
@@ -77,6 +77,11 @@ function openCategoryNode(categoryId: number): void {
     if (can('Category Update')) openCategoryCard({ id: categoryId });
 }
 
+/** A category colour and its kg prices are edited on its category's page (colours card). */
+function openGroupPage(categoryId: number): void {
+    if (can('Category Update')) router.visit(route('categories.edit', categoryId));
+}
+
 /* ---------- the right-click menu ---------- */
 
 const menu = ref({ open: false, x: 0, y: 0, loading: false, node: null as NodeMenuData | null });
@@ -115,8 +120,9 @@ async function runAction(action: NodeAction): Promise<void> {
 
     switch (action.key) {
         case 'edit':
-            // A colour item is edited on its item's card, on the colours tab.
-            if (node.parent_id) openItemCard(node.parent_id, 'variations');
+            // A colour item is edited on its item's card, on the colours tab; a category colour on its category's page.
+            if (node.type === 'group' && node.category_id) openGroupPage(node.category_id);
+            else if (node.parent_id) openItemCard(node.parent_id, 'variations');
             else if (node.product_id) openItemCard(node.product_id);
             else if (node.category_id) openCategoryCard({ id: node.category_id });
             break;
@@ -151,7 +157,7 @@ async function runAction(action: NodeAction): Promise<void> {
     }
 }
 
-provideItemTree(tree, { openMenu, openItemCard, openCategoryNode });
+provideItemTree(tree, { openMenu, openItemCard, openCategoryNode, openGroupPage });
 
 /* ---------- after a save ---------- */
 
@@ -214,6 +220,7 @@ function openCursor(): void {
 
     if (!row) return;
     if (row.kind === 'category') void tree.enterCategory(row.id);
+    else if (row.kind === 'colour') void tree.enterGroup(row.id, row.category_id!);
     else openRowCard(row);
 }
 
@@ -235,13 +242,25 @@ function clearSearchKey(): void {
 
 function rowDoubleClick(row: TreeRow): void {
     if (row.kind === 'product') openRowCard(row);
-    else if (row.is_header) {
+    else if (row.kind === 'colour') {
+        if (row.is_header) openGroupPage(row.category_id!);
+        else void tree.enterGroup(row.id, row.category_id!);
+    } else if (row.is_header) {
         if (can('Category Update')) openCategoryCard({ id: row.id });
     } else void tree.enterCategory(row.id);
 }
 
 function isHighlighted(row: TreeRow): boolean {
+    if (row.kind === 'colour') return tree.highlightedGroupId.value === row.id;
+
     return row.kind === 'product' ? tree.highlightedId.value === row.id : tree.highlightedCategoryId.value === row.id;
+}
+
+function rowTitle(row: TreeRow): string {
+    if (row.kind === 'product') return t('Double-click to open the item card');
+    if (row.kind === 'colour') return row.is_header ? t('Double-click to edit the colours on the category page') : t('Double-click to open the colour');
+
+    return row.is_header ? t('Double-click to open the category card') : t('Double-click to open the category');
 }
 
 function shortcut(event: KeyboardEvent): void {
@@ -274,6 +293,7 @@ function editTarget(): void {
     const target = tree.target.value;
 
     if (target.product) openItemCard(target.product);
+    else if (target.group && target.category) openGroupPage(target.category);
     else if (target.category && can('Category Update')) openCategoryCard({ id: target.category });
 }
 
@@ -414,9 +434,9 @@ const statusChips = computed(() => [
                                         : row.is_header
                                           ? 'bg-gray-900 font-semibold text-white dark:bg-black'
                                           : 'text-ink even:bg-brand-50/60 hover:bg-brand-100/60 dark:even:bg-brand-500/5 dark:hover:bg-brand-500/15',
-                                    { 'font-semibold': row.has_colours || row.kind === 'category', 'outline-2 -outline-offset-2 outline-warning-400': cursor === index },
+                                    { 'font-semibold': row.has_colours || row.kind !== 'product', 'outline-2 -outline-offset-2 outline-warning-400': cursor === index },
                                 ]"
-                                :title="row.kind === 'product' ? t('Double-click to open the item card') : row.is_header ? t('Double-click to open the category card') : t('Double-click to open the category')"
+                                :title="rowTitle(row)"
                                 @click="tree.selectRow(row)"
                                 @dblclick="rowDoubleClick(row)"
                                 @contextmenu.prevent.stop="openMenu($event, tree.menuKindOf(row), row.id)"
@@ -432,10 +452,14 @@ const statusChips = computed(() => [
                                 <td class="px-3 py-1.5" :class="{ 'ps-7': row.is_colour }">
                                     <span class="inline-flex flex-wrap items-center gap-1.5">
                                         <Layers v-if="row.kind === 'category' && !row.is_header" class="size-4 shrink-0 opacity-70" />
+                                        <Palette v-else-if="row.kind === 'colour'" class="size-4 shrink-0 opacity-70" />
                                         <Package v-else-if="row.has_colours" class="size-4 shrink-0 opacity-70" />
                                         <span v-if="row.html" v-html="row.html.name" />
                                         <span v-else>{{ row.name }}</span>
                                         <span v-if="row.is_inactive" class="rounded-full bg-error-100 px-2 py-0.5 text-[11px] font-medium text-error-700 dark:bg-error-500/20 dark:text-error-300">{{ t('Inactive') }}</span>
+                                    </span>
+                                    <span v-if="row.group" class="mt-0.5 block text-xs font-normal" :class="isHighlighted(row) || row.is_header ? 'text-white/80' : 'text-muted'">
+                                        {{ t('Stock: :weight kg · Kg price: :price · :count items', { weight: row.group.weight, price: row.group.price, count: row.group.items }) }}
                                     </span>
                                     <span v-if="row.matched_in" class="mt-0.5 block text-xs" :class="isHighlighted(row) ? 'text-white/80' : 'text-muted'">
                                         <Search class="inline size-3 align-baseline" /> {{ row.matched_in }}

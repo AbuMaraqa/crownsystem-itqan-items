@@ -60,6 +60,7 @@ export { default as Menu } from '~icons/solar/hamburger-menu-linear';
 export { default as MoreHorizontal } from '~icons/solar/menu-dots-linear';
 export { default as Moon } from '~icons/solar/moon-linear';
 export { default as Package } from '~icons/solar/box-linear';
+export { default as Palette } from '~icons/solar/palette-linear';
 export { default as Pencil } from '~icons/solar/pen-linear';
 export { default as Play } from '~icons/solar/play-circle-linear';
 export { default as Plus } from '~icons/solar/add-square-linear';

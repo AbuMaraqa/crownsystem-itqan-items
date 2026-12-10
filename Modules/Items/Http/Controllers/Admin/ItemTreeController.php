@@ -62,13 +62,22 @@ class ItemTreeController extends Controller
         return response()->json($this->tree->colours($product));
     }
 
+    /**
+     * أصناف لون التصنيف (التصنيف × اللون) تحت عقدته.
+     */
+    public function groupItems(Request $request, int $group): JsonResponse
+    {
+        return response()->json($this->tree->groupItems($group, $this->limit($request)));
+    }
+
     public function path(int $category): JsonResponse
     {
         return response()->json($this->tree->categoryPath($category));
     }
 
     /**
-     * جدول العقدة (?category= او ?product= للصنف وألوانه)، او نتائج البحث (?q= مع type و status
+     * جدول العقدة (?category=، او ?colour= للون التصنيف وأصنافه، او ?product= للصنف وألوانه)، او
+     * نتائج البحث (?q= مع type و status
      * و inside للبحث داخل الفئة المختارة وفروعها).
      */
     public function rows(Request $request): JsonResponse
@@ -88,7 +97,7 @@ class ItemTreeController extends Controller
         }
 
         return response()->json([
-            ...$this->tree->nodeRows($category, $request->integer('product') ?: null, $limit),
+            ...$this->tree->nodeRows($category, $request->integer('product') ?: null, $limit, $request->integer('colour') ?: null),
             'summary' => null,
         ]);
     }
@@ -99,26 +108,29 @@ class ItemTreeController extends Controller
     }
 
     /**
-     * اوامر قائمة الزر الايمن للعقدة (?kind=root|category|product&id=)، ونوعها ومعرّفاتها.
+     * اوامر قائمة الزر الايمن للعقدة (?kind=root|category|group|product&id=)، ونوعها ومعرّفاتها.
      */
     public function actions(Request $request): JsonResponse
     {
         $kind = (string) $request->query('kind');
-        $node = in_array($kind, ['root', 'category', 'product'], true) ? $this->treeService->node($kind, $request->integer('id') ?: null) : null;
+        $node = in_array($kind, ['root', 'category', 'group', 'product'], true) ? $this->treeService->node($kind, $request->integer('id') ?: null) : null;
 
         abort_unless($node !== null, 404);
 
         $named = $node['category'] ?? $node['product'];
+        $group = $node['group'] ?? null;
 
         return response()->json([
             'type' => $node['type'],
+            // لون التصنيف: تصنيفه، وتُعدَّل ألوانه وأسعارها في صفحة التصنيف.
             'category_id' => $node['category']?->id,
+            'group_id' => $group?->id,
             'product_id' => $node['product']?->id,
             // صنف اللون يُعدَّل من بطاقة صنفه (تبويب الألوان).
             'parent_id' => $node['product']?->parent_id ? (int) $node['product']->parent_id : null,
             // رقم العقدة واسمها، لعنوان النوافذ (النقل، الفئة الاب للفئة الجديدة).
-            'code' => $node['category']?->code ?? $node['product']?->sku,
-            'name' => $named ? (string) ($named->name ?: $named->slug) : null,
+            'code' => $group ? $group->code() : ($node['category']?->code ?? $node['product']?->sku),
+            'name' => $group ? $group->label() : ($named ? (string) ($named->name ?: $named->slug) : null),
             'actions' => $this->treeService->nodeActions($node, $request->user()),
         ]);
     }

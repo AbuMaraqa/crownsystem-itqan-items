@@ -3,7 +3,7 @@ import { computed, inject, provide, reactive, ref, shallowRef, type InjectionKey
 
 import { route } from '@/lib/route';
 
-import { getJson, type CategoryChildren, type NodeKind, type RowsResponse, type SearchSummary, type TreeCategory, type TreeColour, type TreeRow } from './types';
+import { getJson, type CategoryChildren, type GroupItems, type NodeKind, type RowsResponse, type SearchSummary, type TreeCategory, type TreeColour, type TreeRow } from './types';
 
 export interface TreeFilters {
     q: string;
@@ -12,24 +12,29 @@ export interface TreeFilters {
 }
 
 /**
- * The state of the items tree page, shared by the tree, the table and the windows: the tree loads
- * lazily (a category's children and items only when it opens, an item's colour items only when it
- * opens), the table shows the chosen node (the node itself as a dark header row, then its children)
- * or the search results.
+ * The state of the items tree page, shared by the tree, the table and the windows. Colour comes
+ * before the item: category → its colours (category × colour) → the colour items of that colour.
+ * The tree loads lazily (a category's children, a colour's items and an item's colour items only
+ * when they open); the table shows the chosen node (the node itself as a dark header row, then its
+ * children) or the search results.
  */
 export function createItemTree(initialRoots: TreeCategory[], filters: TreeFilters, pageSize: number) {
     const roots = shallowRef<TreeCategory[]>(initialRoots);
     const expandedCategories = ref(new Set<number>());
+    const expandedGroups = ref(new Set<number>());
     const expandedProducts = ref(new Set<number>());
     const children = reactive(new Map<number, CategoryChildren & { limit: number }>());
+    const groupItems = reactive(new Map<number, GroupItems & { limit: number }>());
     const colours = reactive(new Map<number, TreeColour[]>());
     const loading = ref(new Set<string>());
 
     const activeNode = ref<string | null>(null);
     const selectedCategoryId = ref<number | null>(null);
+    const selectedGroupId = ref<number | null>(null);
     const selectedProductId = ref<number | null>(null);
     const highlightedId = ref<number | null>(null);
     const highlightedCategoryId = ref<number | null>(null);
+    const highlightedGroupId = ref<number | null>(null);
 
     const search = ref(filters.q);
     const searchPricing = ref(filters.type);
@@ -76,6 +81,18 @@ export function createItemTree(initialRoots: TreeCategory[], filters: TreeFilter
         }
     }
 
+    async function loadGroupItems(groupId: number, limit?: number): Promise<void> {
+        const size = limit ?? groupItems.get(groupId)?.limit ?? pageSize;
+        busy(`g${groupId}`, true);
+
+        try {
+            const data = await getJson<GroupItems>(route('products.tree.groups', { group: groupId, limit: size }));
+            groupItems.set(groupId, { ...data, limit: size });
+        } finally {
+            busy(`g${groupId}`, false);
+        }
+    }
+
     async function loadColours(productId: number): Promise<void> {
         busy(`p${productId}`, true);
 
@@ -93,6 +110,19 @@ export function createItemTree(initialRoots: TreeCategory[], filters: TreeFilter
         if (open && !children.has(categoryId)) void loadChildren(categoryId);
 
         selectCategory(categoryId);
+    }
+
+    function toggleGroup(groupId: number, categoryId: number): void {
+        const open = !expandedGroups.value.has(groupId);
+        expandedGroups.value = toggled(expandedGroups.value, groupId, open);
+
+        if (open && !groupItems.has(groupId)) void loadGroupItems(groupId);
+
+        selectGroup(groupId, categoryId);
+    }
+
+    function showMoreInGroup(groupId: number): void {
+        void loadGroupItems(groupId, (groupItems.get(groupId)?.limit ?? pageSize) + pageSize);
     }
 
     function toggleProduct(productId: number, categoryId: number | null): void {
@@ -118,24 +148,44 @@ export function createItemTree(initialRoots: TreeCategory[], filters: TreeFilter
     function selectCategory(categoryId: number): void {
         activeNode.value = `c${categoryId}`;
         selectedCategoryId.value = categoryId;
+        selectedGroupId.value = null;
         selectedProductId.value = null;
         highlightedId.value = null;
         highlightedCategoryId.value = null;
+        highlightedGroupId.value = null;
+        resetTable();
+        void loadRows();
+    }
+
+    /** A category colour: the table shows it, then its colour items. */
+    function selectGroup(groupId: number, categoryId: number | null): void {
+        activeNode.value = `g${groupId}`;
+        selectedGroupId.value = groupId;
+        selectedProductId.value = null;
+        highlightedId.value = null;
+        highlightedCategoryId.value = null;
+        highlightedGroupId.value = null;
+        if (categoryId) selectedCategoryId.value = categoryId;
         resetTable();
         void loadRows();
     }
 
     /**
      * An item picked in the tree. An item with colour items shows them; another item is shown among
-     * its siblings in the node it was picked from (the category, or the item `parentId` of a colour).
+     * its siblings in the node it was picked from (the category colour `groupId`, the category, or
+     * the item `parentId` of a colour).
      */
-    function selectProduct(productId: number, context: { categoryId?: number | null; parentId?: number | null; hasColours?: boolean }): void {
+    function selectProduct(productId: number, context: { categoryId?: number | null; groupId?: number | null; parentId?: number | null; hasColours?: boolean }): void {
         activeNode.value = `p${productId}`;
         highlightedId.value = productId;
         highlightedCategoryId.value = null;
+        highlightedGroupId.value = null;
         resetTable();
 
-        if (context.hasColours) selectedProductId.value = productId;
+        selectedGroupId.value = context.groupId ?? null;
+
+        if (context.groupId) selectedProductId.value = null;
+        else if (context.hasColours) selectedProductId.value = productId;
         else if (context.parentId) selectedProductId.value = context.parentId;
         else selectedProductId.value = null;
 
@@ -156,27 +206,35 @@ export function createItemTree(initialRoots: TreeCategory[], filters: TreeFilter
         selectCategory(categoryId);
     }
 
+    /** Opens a category colour in the tree (its category and the category's parents) and chooses it. */
+    async function enterGroup(groupId: number, categoryId: number): Promise<void> {
+        await enterCategory(categoryId);
+        expandedGroups.value = toggled(expandedGroups.value, groupId, true);
+        if (!groupItems.has(groupId)) await loadGroupItems(groupId);
+        selectGroup(groupId, categoryId);
+    }
+
     function selectRow(row: TreeRow): void {
-        if (row.kind === 'product') {
-            highlightedId.value = row.id;
-            highlightedCategoryId.value = null;
-        } else {
-            highlightedCategoryId.value = row.id;
-            highlightedId.value = null;
-        }
+        highlightedId.value = row.kind === 'product' ? row.id : null;
+        highlightedCategoryId.value = row.kind === 'category' ? row.id : null;
+        highlightedGroupId.value = row.kind === 'colour' ? row.id : null;
     }
 
     /** "All": the tree from its start, nothing chosen, no search. */
     function showAll(): void {
         expandedCategories.value = new Set();
+        expandedGroups.value = new Set();
         expandedProducts.value = new Set();
         children.clear();
+        groupItems.clear();
         colours.clear();
         activeNode.value = null;
         selectedCategoryId.value = null;
+        selectedGroupId.value = null;
         selectedProductId.value = null;
         highlightedId.value = null;
         highlightedCategoryId.value = null;
+        highlightedGroupId.value = null;
         resetTable();
         void loadRows();
     }
@@ -187,7 +245,7 @@ export function createItemTree(initialRoots: TreeCategory[], filters: TreeFilter
         const term = search.value.trim();
         const request = ++rowsRequest;
 
-        if (!term && !selectedProductId.value && !selectedCategoryId.value) {
+        if (!term && !selectedProductId.value && !selectedGroupId.value && !selectedCategoryId.value) {
             rows.value = [];
             hasMoreRows.value = false;
             summary.value = null;
@@ -204,6 +262,8 @@ export function createItemTree(initialRoots: TreeCategory[], filters: TreeFilter
                 query.category = selectedCategoryId.value;
                 query.inside = 1;
             }
+        } else if (selectedGroupId.value) {
+            query.colour = selectedGroupId.value;
         } else if (selectedProductId.value) {
             query.product = selectedProductId.value;
         } else if (selectedCategoryId.value) {
@@ -230,6 +290,7 @@ export function createItemTree(initialRoots: TreeCategory[], filters: TreeFilter
         tableLimit.value = pageSize;
         highlightedId.value = null;
         highlightedCategoryId.value = null;
+        highlightedGroupId.value = null;
         void loadRows();
 
         // The search lives in the page's address: kept on reload, can be shared.
@@ -254,17 +315,25 @@ export function createItemTree(initialRoots: TreeCategory[], filters: TreeFilter
         void loadRows();
     }
 
-    /** What the buttons act on: the highlighted row, else the node shown as the table's header. */
-    const target = computed<{ product: number | null; category: number | null }>(() => {
-        if (highlightedId.value || highlightedCategoryId.value) {
-            return { product: highlightedId.value, category: highlightedCategoryId.value };
-        }
-
+    /**
+     * What the buttons act on: the highlighted row, else the node shown as the table's header. A
+     * category colour is edited on its category's page (`category`).
+     */
+    const target = computed<{ product: number | null; category: number | null; group: number | null }>(() => {
         const header = search.value.trim() === '' ? rows.value[0] : undefined;
+        const row = highlightedId.value || highlightedCategoryId.value || highlightedGroupId.value
+            ? rows.value.find((candidate) => candidate.key === (highlightedId.value ? `p${highlightedId.value}` : highlightedCategoryId.value ? `c${highlightedCategoryId.value}` : `g${highlightedGroupId.value}`))
+            : header?.is_header
+              ? header
+              : undefined;
 
-        if (!header || !header.is_header) return { product: null, category: null };
+        if (!row) return { product: highlightedId.value, category: highlightedCategoryId.value, group: null };
 
-        return header.kind === 'product' ? { product: header.id, category: null } : { product: null, category: header.id };
+        return {
+            product: row.kind === 'product' ? row.id : null,
+            category: row.kind === 'product' ? null : row.category_id,
+            group: row.kind === 'colour' ? row.id : null,
+        };
     });
 
     /** The chosen category's number and name (the header row when it is a category). */
@@ -278,32 +347,38 @@ export function createItemTree(initialRoots: TreeCategory[], filters: TreeFilter
     async function refresh(): Promise<void> {
         await Promise.all([
             ...[...children.keys()].filter((id) => expandedCategories.value.has(id)).map((id) => loadChildren(id)),
+            ...[...groupItems.keys()].filter((id) => expandedGroups.value.has(id)).map((id) => loadGroupItems(id)),
             ...[...colours.keys()].filter((id) => expandedProducts.value.has(id)).map((id) => loadColours(id)),
             loadRows(),
         ]);
 
         // Closed branches load fresh when they open again.
         for (const id of [...children.keys()]) if (!expandedCategories.value.has(id)) children.delete(id);
+        for (const id of [...groupItems.keys()]) if (!expandedGroups.value.has(id)) groupItems.delete(id);
         for (const id of [...colours.keys()]) if (!expandedProducts.value.has(id)) colours.delete(id);
     }
 
     function menuKindOf(row: TreeRow): NodeKind {
-        return row.kind === 'category' ? 'category' : 'product';
+        return row.kind === 'category' ? 'category' : row.kind === 'colour' ? 'group' : 'product';
     }
 
     return {
         pageSize,
         roots,
         expandedCategories,
+        expandedGroups,
         expandedProducts,
         children,
+        groupItems,
         colours,
         loading,
         activeNode,
         selectedCategoryId,
+        selectedGroupId,
         selectedProductId,
         highlightedId,
         highlightedCategoryId,
+        highlightedGroupId,
         search,
         searchPricing,
         searchStatus,
@@ -317,11 +392,15 @@ export function createItemTree(initialRoots: TreeCategory[], filters: TreeFilter
         selectedCategory,
         loadChildren,
         toggleCategory,
+        toggleGroup,
         toggleProduct,
         showMoreInTree,
+        showMoreInGroup,
         selectCategory,
+        selectGroup,
         selectProduct,
         enterCategory,
+        enterGroup,
         selectRow,
         showAll,
         loadRows,
@@ -340,6 +419,8 @@ export interface ItemTreeActions {
     openMenu: (event: MouseEvent, kind: NodeKind, id?: number | null) => void;
     openItemCard: (productId: number, tab?: string) => void;
     openCategoryNode: (categoryId: number) => void;
+    /** A category colour: its category's page, where its colours and kg prices are edited. */
+    openGroupPage: (categoryId: number) => void;
 }
 
 const treeKey: InjectionKey<{ tree: ItemTree; actions: ItemTreeActions }> = Symbol('itemTree');

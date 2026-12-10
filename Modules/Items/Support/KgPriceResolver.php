@@ -30,10 +30,63 @@ final class KgPriceResolver
             return $zero;
         }
 
-        $column = $side === PriceResolver::BUY ? 'buy_price' : 'sell_price';
         $partyList = PartyPricing::for($context->partyId)['price_list'];
-        $generalList = PriceList::query()->where('is_active', true)->orderBy('sort_order')->orderBy('id')->value('id');
-        $lists = array_values(array_unique(array_filter([$partyList?->id, $generalList])));
+        $generalList = self::generalListId();
+        $priceIn = self::pricesIn($groupIds, [$partyList?->id, $generalList], $side);
+
+        foreach ($groupIds as $groupId) {
+            $price = $priceIn($groupId, $partyList?->id);
+
+            if ($price <= 0) {
+                $price = $priceIn($groupId, $generalList ? (int) $generalList : null);
+            }
+
+            $zero[$groupId] = round($price / $context->exchangeRate, 4);
+        }
+
+        return $zero;
+    }
+
+    /**
+     * سعر الكيلو في القائمة العامة (اول قائمة مفعّلة بترتيبها) بلا طرف، كما يُعرض مع لون التصنيف
+     * في شجرة الاصناف. صفر اذا لم يُسعَّر.
+     *
+     * @param  array<int, int|string>  $groupIds
+     * @return array<int, float> مفهرساً بالمجموعة
+     */
+    public static function listed(array $groupIds, string $side = PriceResolver::SELL): array
+    {
+        $groupIds = array_values(array_unique(array_map('intval', $groupIds)));
+        $generalList = self::generalListId();
+
+        if ($groupIds === [] || $generalList === null) {
+            return array_fill_keys($groupIds, 0.0);
+        }
+
+        $priceIn = self::pricesIn($groupIds, [$generalList], $side);
+
+        return collect($groupIds)->mapWithKeys(fn (int $groupId): array => [$groupId => $priceIn($groupId, $generalList)])->all();
+    }
+
+    private static function generalListId(): ?int
+    {
+        $id = PriceList::query()->where('is_active', true)->orderBy('sort_order')->orderBy('id')->value('id');
+
+        return $id ? (int) $id : null;
+    }
+
+    /**
+     * يحمّل صفوف اسعار المجموعات في القوائم المعطاة (ومصادرها)، ويعيد دالة سعر مجموعة في قائمة.
+     * الصف المحسوب = سعر مصدره × المعامل.
+     *
+     * @param  list<int>  $groupIds
+     * @param  array<int, int|null>  $lists
+     * @return \Closure(int, ?int): float
+     */
+    private static function pricesIn(array $groupIds, array $lists, string $side): \Closure
+    {
+        $column = $side === PriceResolver::BUY ? 'buy_price' : 'sell_price';
+        $lists = array_values(array_unique(array_filter($lists)));
 
         $rows = CategoryFinishPrice::query()
             ->whereIn('category_finish_id', $groupIds)
@@ -46,7 +99,7 @@ final class KgPriceResolver
             ->get()
             ->keyBy(fn (CategoryFinishPrice $row): string => $row->category_finish_id.':'.$row->price_list_id);
 
-        $priceIn = function (int $groupId, ?int $listId) use ($rows, $sources, $column): float {
+        return function (int $groupId, ?int $listId) use ($rows, $sources, $column): float {
             $row = $listId ? $rows->get($groupId.':'.$listId) : null;
 
             if (! $row) {
@@ -62,17 +115,5 @@ final class KgPriceResolver
 
             return (float) $row->{$column};
         };
-
-        foreach ($groupIds as $groupId) {
-            $price = $priceIn($groupId, $partyList?->id);
-
-            if ($price <= 0) {
-                $price = $priceIn($groupId, $generalList ? (int) $generalList : null);
-            }
-
-            $zero[$groupId] = round($price / $context->exchangeRate, 4);
-        }
-
-        return $zero;
     }
 }

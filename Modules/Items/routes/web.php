@@ -182,6 +182,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
                     Route::get('/', 'index')->name('')->can('Product View List');
                     Route::get('/children/{category}', 'children')->whereNumber('category')->name('.children')->can('Product View List');
                     Route::get('/colours/{product}', 'colours')->whereNumber('product')->name('.colours')->can('Product View List');
+                    Route::get('/groups/{group}', 'groupItems')->whereNumber('group')->name('.groups')->can('Product View List');
                     Route::get('/path/{category}', 'path')->whereNumber('category')->name('.path')->can('Product View List');
                     Route::get('/rows', 'rows')->name('.rows')->can('Product View List');
                     Route::get('/quantity/{product}', 'quantity')->whereNumber('product')->name('.quantity')->can('Product View List');
