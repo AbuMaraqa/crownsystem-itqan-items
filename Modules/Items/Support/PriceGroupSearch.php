@@ -253,17 +253,18 @@ final class PriceGroupSearch
     }
 
     /**
-     * ألوان المقاطع، والمقطع الذي لا ألوان له (ColourlessGroup).
+     * أصناف المجموعة: ألوان المقاطع، والمقطع الذي لا ألوان له (ColourlessGroup). شجرة الاصناف
+     * تعرض المعطّل منها ايضاً ($activeOnly = false).
      *
      * @param  array<int, int>  $groupIds
      */
-    private static function memberQuery(array $groupIds): Builder
+    public static function memberQuery(array $groupIds, bool $activeOnly = true): Builder
     {
         $table = (new Product)->getTable();
 
         return Product::query()
             ->whereIn('category_finish_id', $groupIds)
-            ->where('is_active', 1)
+            ->when($activeOnly, fn (Builder $query) => $query->where('is_active', 1))
             ->where(fn (Builder $query) => $query
                 ->whereNotNull('parent_id')
                 ->orWhereNotExists(fn ($child) => $child->selectRaw('1')->from($table.' as child')->whereColumn('child.parent_id', $table.'.id')->whereNull('child.deleted_at')));

@@ -8,8 +8,10 @@ use Modules\Items\Support\Search\SearchFilters;
 
 /**
  * Reads of the items tree page (products.tree): the lazily loaded tree, the table of the chosen
- * node, the search, the quantity window and the move targets. The tree is category → item →
- * its colour items (`parent_id`); there is no main item.
+ * node, the search, the quantity window and the move targets. Colour comes before the item
+ * (owner, 2026-12-10): category → its colours (CategoryFinish, with kg stock and price) → the
+ * colour items of that colour; a profile with no colour sits under «بلا لون». What is in none of
+ * the category's colours (quantity items) stays directly under the category.
  */
 interface ItemTreeRepositoryInterface extends RepositoryInterface
 {
@@ -24,12 +26,21 @@ interface ItemTreeRepositoryInterface extends RepositoryInterface
     public function roots(): array;
 
     /**
-     * What opens under a category: its sub-categories, then its items (not their colour items,
-     * which open under their item), at most $limit items, each with `has_colours`.
+     * What opens under a category: its sub-categories, its colours `{id, code, name, is_active,
+     * items, weight, price}`, then the items in none of its colours (at most $limit), each with
+     * `has_colours`.
      *
-     * @return array{categories: list<array<string, mixed>>, products: list<array<string, mixed>>, has_more: bool}
+     * @return array{categories: list<array<string, mixed>>, colours: list<array<string, mixed>>, products: list<array<string, mixed>>, has_more: bool}
      */
     public function children(int $categoryId, int $limit): array;
+
+    /**
+     * What opens under a category colour: its colour items (and profiles of «بلا لون»), inactive
+     * ones too, at most $limit, `{id, sku, name, parent_id}`.
+     *
+     * @return array{items: list<array<string, mixed>>, has_more: bool}
+     */
+    public function groupItems(int $groupId, int $limit): array;
 
     /**
      * The colour items under an item, `{id, sku, name}`.
@@ -39,15 +50,16 @@ interface ItemTreeRepositoryInterface extends RepositoryInterface
     public function colours(int $productId): array;
 
     /**
-     * The table of the chosen node: the node itself (header row), then its children. An item
-     * ($productId) shows its colour items; a category its sub-categories then its items.
+     * The table of the chosen node: the node itself (header row), then its children. A category
+     * colour ($groupId) shows its colour items; an item ($productId) its colour items; a category
+     * its sub-categories, its colours, then its other items.
      *
      * @return array{rows: list<array<string, mixed>>, has_more: bool}
      */
-    public function nodeRows(?int $categoryId, ?int $productId, int $limit): array;
+    public function nodeRows(?int $categoryId, ?int $productId, int $limit, ?int $groupId = null): array;
 
     /**
-     * Search results: matching categories, then items by relevance.
+     * Search results: matching categories, matching category colours, then items by relevance.
      *
      * @return array{rows: list<array<string, mixed>>, has_more: bool, summary: array<string, mixed>}
      */

@@ -11,10 +11,13 @@ use Modules\Accounting\Services\StockLedgerService;
 use Modules\Core\Entities\User;
 use Modules\Items\Entities\Category;
 use Modules\Items\Entities\CategoryFinish;
+use Modules\Items\Entities\CategoryFinishPrice;
 use Modules\Items\Entities\Finish;
 use Modules\Items\Entities\ItemTypeProfile;
+use Modules\Items\Entities\PriceList;
 use Modules\Items\Entities\Product;
 use Modules\Items\Enums\ProfileThickness;
+use Modules\Items\Support\ColourlessGroup;
 use Modules\Items\Support\ItemCode;
 use Modules\Items\Support\Search\ItemsSearchIndex;
 use Modules\Items\Support\Search\SearchCapabilities;
@@ -23,8 +26,8 @@ use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * شجرة الاصناف في لوحة Vue كما في النظام القديم: كل عقدة برقمها، التصنيف ← الصنف (المقطع)
- * ← أصناف ألوانه، وجدول العقدة، والبحث، وبطاقة الصنف وبطاقة الفئة، ونافذة الكمية.
+ * شجرة الاصناف في لوحة Vue كما في النظام القديم: كل عقدة برقمها، اللون قبل المقطع: التصنيف ←
+ * ألوانه (لون التصنيف) ← أصناف كل لون، وجدول العقدة، والبحث، وبطاقة الصنف وبطاقة الفئة، ونافذة الكمية.
  * (كانت ItemsTreePageTest على صفحة Livewire؛ كل حالاتها هنا عبر HTTP.)
  */
 class ItemTreePagesTest extends TestCase
@@ -164,44 +167,101 @@ class ItemTreePagesTest extends TestCase
         $this->getJson(route('products.tree.rows', ['category' => $this->category->id]))->assertForbidden();
     }
 
-    public function test_the_tree_is_category_item_colour(): void
+    public function test_the_tree_is_category_colour_item(): void
     {
         $accessories = $this->category('اكسسوارات الوبين', '00009001', $this->category->id);
+        [$whiteGroup, $meshGroup] = [$this->white->category_finish_id, $this->mesh->category_finish_id];
 
         $node = $this->getJson(route('products.tree.children', $this->category->id))->assertOk()->json();
 
-        // تحت التصنيف: تصنيفاته الفرعية ثم أصنافه؛ أصناف الألوان لا تظهر في مستوى التصنيف بل تحت صنفها.
+        // تحت التصنيف: تصنيفاته الفرعية، ثم ألوانه بأرقامها، ثم ما ليس في لون منها (صنف الكمية).
+        // المقطع الذي له ألوان لا يظهر هنا: ألوانه تحت ألوان التصنيف.
         $this->assertSame([$accessories->id], array_column($node['categories'], 'id'));
-        $this->assertSame([$this->door->id, $this->item->id], array_column($node['products'], 'id'));
-        $this->assertSame([false, true], array_column($node['products'], 'has_colours'));
+        $this->assertSame([$whiteGroup, $meshGroup], array_column($node['colours'], 'id'));
+        $this->assertSame(['00009-1', '00009-2'], array_column($node['colours'], 'code'));
+        $this->assertSame(['أبيض', 'ميش'], array_column($node['colours'], 'name'));
+        $this->assertSame([1, 1], array_column($node['colours'], 'items'));
+        $this->assertSame([$this->door->id], array_column($node['products'], 'id'));
         $this->assertFalse($node['has_more']);
 
-        // الجدول: التصنيف نفسه صف الرأس ثم تصنيفاته الفرعية ثم أصنافه.
+        // اللون يُفتح على أصنافه؛ صنف اللون معه صنفه (parent_id) لتُفتح بطاقته.
+        $items = $this->getJson(route('products.tree.groups', $whiteGroup))->assertOk()->json();
+        $this->assertSame([['id' => $this->white->id, 'sku' => 'W45-1', 'name' => 'ثابت مجرين W45 - أبيض', 'parent_id' => $this->item->id]], $items['items']);
+        $this->assertFalse($items['has_more']);
+
+        // الجدول: التصنيف صف الرأس، ثم تصنيفاته الفرعية، ثم ألوانه، ثم أصنافه الأخرى.
         $rows = $this->rows(['category' => $this->category->id])['rows'];
-        $this->assertSame(['c'.$this->category->id, 'c'.$accessories->id, 'p'.$this->door->id, 'p'.$this->item->id], array_column($rows, 'key'));
+        $this->assertSame(['c'.$this->category->id, 'c'.$accessories->id, 'g'.$whiteGroup, 'g'.$meshGroup, 'p'.$this->door->id], array_column($rows, 'key'));
         $this->assertTrue($rows[0]['is_header']);
         $this->assertSame('00009', $rows[0]['sku']);
+        $this->assertSame(['colour', '00009-1', 'أبيض', $this->category->id], [$rows[2]['kind'], $rows[2]['sku'], $rows[2]['name'], $rows[2]['category_id']]);
 
-        // الصنف يُفتح على أصناف ألوانه.
+        // جدول اللون: اللون صف الرأس «التصنيف — اللون» ثم أصنافه.
+        $rows = $this->rows(['colour' => $meshGroup])['rows'];
+        $this->assertSame(['g'.$meshGroup, 'p'.$this->mesh->id], array_column($rows, 'key'));
+        $this->assertTrue($rows[0]['is_header']);
+        $this->assertSame('الوبين — ميش', $rows[0]['name']);
+        $this->assertTrue($rows[1]['is_colour']);
+
+        // الصنف ما زال يُفتح على أصناف ألوانه (من البحث).
         $colours = $this->getJson(route('products.tree.colours', $this->item->id))->assertOk()->json();
         $this->assertSame([$this->white->id, $this->mesh->id], array_column($colours, 'id'));
-        $this->assertSame(['ثابت مجرين W45 - أبيض', 'ثابت مجرين W45 - ميش'], array_column($colours, 'name'));
-
-        // الجدول: الصنف اولاً ثم أصناف ألوانه.
         $rows = $this->rows(['product' => $this->item->id])['rows'];
         $this->assertSame([$this->item->id, $this->white->id, $this->mesh->id], array_column($rows, 'id'));
-        $this->assertSame([true, false, false], array_column($rows, 'is_header'));
-        $this->assertSame([null, $this->item->id, $this->item->id], array_column($rows, 'parent_id'));
-        $this->assertSame([false, true, true], array_column($rows, 'is_colour'));
 
-        // انواع العقد: تصنيف وصنف وصنف لون، ولا صنف رئيسي.
-        $type = fn (string $kind, int $id): string => $this->getJson(route('products.tree.actions', ['kind' => $kind, 'id' => $id]))->assertOk()->json('type');
-        $this->assertSame('category', $type('category', $this->category->id));
-        $this->assertSame('item', $type('product', $this->item->id));
-        $this->assertSame('colour', $type('product', $this->white->id));
+        // انواع العقد: تصنيف، ولون تصنيف (يُعدَّل في صفحة تصنيفه)، وصنف، وصنف لون.
+        $menu = fn (string $kind, int $id): array => $this->getJson(route('products.tree.actions', ['kind' => $kind, 'id' => $id]))->assertOk()->json();
+        $this->assertSame('category', $menu('category', $this->category->id)['type']);
+        $group = $menu('group', $whiteGroup);
+        $this->assertSame(['group', $this->category->id, $whiteGroup, '00009-1', 'الوبين — أبيض'], [$group['type'], $group['category_id'], $group['group_id'], $group['code'], $group['name']]);
+        $this->assertSame(['edit'], array_column($group['actions'], 'key'));
+        $this->assertSame('item', $menu('product', $this->item->id)['type']);
+        $this->assertSame('colour', $menu('product', $this->white->id)['type']);
 
         // الدخول الى تصنيف من الجدول يفتحه في الشجرة مع آبائه.
         $this->getJson(route('products.tree.path', $accessories->id))->assertExactJson([$this->category->id, $accessories->id]);
+    }
+
+    public function test_a_colourless_profile_sits_under_its_category_s_colourless_colour_last(): void
+    {
+        $this->category->update(['pricing_type' => 'weight']);
+        $profile = $this->product('سنة منخل CW60', '000090009', null, 'weight', ['length' => 6, 'weight_per_meter' => 0.4]);
+        ColourlessGroup::assign([$profile->id]);
+        $colourless = (int) $profile->fresh()->category_finish_id;
+
+        $node = $this->getJson(route('products.tree.children', $this->category->id))->assertOk()->json();
+
+        // «بلا لون» آخر الألوان، والمقطع تحته لا تحت التصنيف مباشرة.
+        $this->assertSame($colourless, last($node['colours'])['id']);
+        $this->assertSame([$this->door->id], array_column($node['products'], 'id'));
+        $this->assertSame([['id' => $profile->id, 'sku' => '000090009', 'name' => 'سنة منخل CW60', 'parent_id' => null]], $this->getJson(route('products.tree.groups', $colourless))->json('items'));
+    }
+
+    public function test_a_colour_shows_its_kg_price_and_stock_and_inactive_items(): void
+    {
+        $list = PriceList::create(['is_active' => true, 'sort_order' => 1]);
+        CategoryFinishPrice::create(['category_finish_id' => $this->white->category_finish_id, 'price_list_id' => $list->id, 'sell_price' => 8.5, 'buy_price' => 7]);
+        $this->white->update(['is_active' => false]);
+
+        $white = collect($this->getJson(route('products.tree.children', $this->category->id))->json('colours'))->firstWhere('id', $this->white->category_finish_id);
+
+        // سعر الكيلو من القائمة العامة، والرصيد بالكغم؛ الصنف المعطّل يبقى في الشجرة.
+        $this->assertSame(['8.5', '0', 1], [$white['price'], $white['weight'], $white['items']]);
+        $this->assertSame([$this->white->id], array_column($this->getJson(route('products.tree.groups', $this->white->category_finish_id))->json('items'), 'id'));
+        $this->assertSame(['items' => 1, 'weight' => '0', 'price' => '8.5'], $this->rows(['colour' => $this->white->category_finish_id])['rows'][0]['group']);
+    }
+
+    public function test_searching_a_colour_lists_it_with_its_category(): void
+    {
+        $this->category->update(['pricing_type' => 'weight']);
+
+        $rows = $this->rows(['q' => 'ميش'])['rows'];
+        $group = collect($rows)->firstWhere('kind', 'colour');
+
+        $this->assertSame(['g'.$this->mesh->category_finish_id, '00009-2', 'الوبين — ميش', $this->category->id], [$group['key'], $group['sku'], $group['name'], $group['category_id']]);
+
+        // تصفية «بالكمية» لا تعرض الألوان (كلها بالوزن).
+        $this->assertNull(collect($this->rows(['q' => 'ميش', 'type' => 'simple'])['rows'])->firstWhere('kind', 'colour'));
     }
 
     public function test_a_category_shows_its_items_in_batches(): void
@@ -214,13 +274,15 @@ class ItemTreePagesTest extends TestCase
         $this->assertCount(50, $first['products']);
         $this->assertTrue($first['has_more']);
 
+        // الباب و51 صنفاً؛ المقطع الملوّن تحت ألوانه.
         $more = $this->getJson(route('products.tree.children', [$this->category->id, 'limit' => 100]))->json();
-        $this->assertCount(53, $more['products']);
+        $this->assertCount(52, $more['products']);
         $this->assertFalse($more['has_more']);
 
+        // رأس التصنيف ولوناه ثم 50 صنفاً.
         $rows = $this->rows(['category' => $this->category->id]);
         $this->assertTrue($rows['has_more']);
-        $this->assertCount(51, $rows['rows']);
+        $this->assertCount(53, $rows['rows']);
     }
 
     public function test_searching_an_item_shows_that_it_opens_on_its_colours(): void

@@ -7,6 +7,7 @@ use Illuminate\Contracts\Auth\Access\Authorizable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Modules\Items\Entities\Category;
+use Modules\Items\Entities\CategoryFinish;
 use Modules\Items\Entities\Product;
 use Modules\Items\Entities\ProductBarcode;
 use Modules\Items\Enums\CategoryStatus;
@@ -14,9 +15,9 @@ use Modules\Items\Support\ItemCode;
 use Modules\Items\Support\Search\ItemsSearchIndex;
 
 /**
- * عمليات شجرة الاصناف كما في النظام القديم: النقل والحذف. الشجرة: التصنيف ← الصنف (المقطع)
- * ← أصناف ألوانه (parent_id)، ولا صنف رئيسي. الصلاحيات في الصفحة التي تستدعيها، وكل عملية في
- * معاملة واحدة.
+ * عمليات شجرة الاصناف كما في النظام القديم: النقل والحذف. الشجرة: التصنيف ← ألوانه (لون
+ * التصنيف) ← أصناف كل لون، وصنف اللون ابن صنفه (parent_id)، ولا صنف رئيسي. الصلاحيات في الصفحة
+ * التي تستدعيها، وكل عملية في معاملة واحدة.
  */
 class ItemTreeService
 {
@@ -59,10 +60,11 @@ class ItemTreeService
     /* ---------- قائمة الزر الايمن ---------- */
 
     /**
-     * العقدة بنوعها: root، او category، او item (صنف)، او colour (صنف لون). null اذا لم توجد.
+     * العقدة بنوعها: root، او category، او group (لون التصنيف، ومعه تصنيفه)، او item (صنف)، او
+     * colour (صنف لون). null اذا لم توجد.
      *
-     * @param  string  $kind  root او category او product
-     * @return array{type: string, category: Category|null, product: Product|null}|null
+     * @param  string  $kind  root او category او group او product
+     * @return array{type: string, category: Category|null, product: Product|null, group?: CategoryFinish}|null
      */
     public function node(string $kind, ?int $id): ?array
     {
@@ -74,6 +76,12 @@ class ItemTreeService
             $category = $id ? Category::query()->find($id) : null;
 
             return $category ? ['type' => 'category', 'category' => $category, 'product' => null] : null;
+        }
+
+        if ($kind === 'group') {
+            $group = $id ? CategoryFinish::query()->with(['category.translations', 'finish'])->find($id) : null;
+
+            return $group?->category ? ['type' => 'group', 'category' => $group->category, 'product' => null, 'group' => $group] : null;
         }
 
         $product = $kind === 'product' && $id ? Product::query()->find($id) : null;
@@ -105,6 +113,8 @@ class ItemTreeService
                 ['move', __('Move'), null],
                 ['stock_report', __('Stock Balances'), null],
             ],
+            // لون التصنيف وسعر كيلوه يُعدَّلان في صفحة التصنيف (جدول الألوان).
+            'group' => [['edit', __('Edit'), null], ['stock_report', __('Stock Balances'), null]],
             // صنف اللون يتبع صنفه، وصنف له ألوان يبقى في تصنيفه (ألوانه من ألوان التصنيف).
             'colour' => [['edit', __('Edit'), null], $delete, ['movement', __('Item Movement'), null]],
             default => [
@@ -139,7 +149,7 @@ class ItemTreeService
      */
     public function nodePermission(string $action, array $node): string
     {
-        $isCategory = $node['type'] === 'category';
+        $isCategory = in_array($node['type'], ['category', 'group'], true);
 
         return match ($action) {
             'add_category' => 'Category Create',
