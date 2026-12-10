@@ -93,7 +93,7 @@ A live update is never part of the action: broadcast a `ShouldBroadcastNow` even
 
 ## 7d. Search boxes and lists of pages
 
-Search boxes compare text with `normalizeSearch()` / `matchesSearch()` from `@/lib/searchText` (Arabic without marks and letter variants) — never a private copy. Lists of pages (home quick access, header search, section tabs) come from the sidebar via `useNavigation()` (`resources/js/Components/layout/useNavigation.ts`), never a hand-written list of routes.
+Search boxes and select lists compare text with `@/lib/searchText` — `normalizeSearch()` (lower case; tashkeel and tatweel dropped; أ إ آ ٱ → ا, ة → ه, ى → ي; Arabic-Indic and Persian digits → Latin), `matchesSearch()` (every typed word anywhere, AND), and for lists that normalise once `searchWords()` + `matchesWords()` + `optionSearchText(option, withValue)` — never a private copy or a bare `toLowerCase().includes()`. Used by SelectBox, MultiSelect, TreeSelect, the header search and the home quick access; tests in `searchText.test.ts` (`npm run test:js`). Lists of pages (home quick access, header search, section tabs) come from the sidebar via `useNavigation()` (`resources/js/Components/layout/useNavigation.ts`), never a hand-written list of routes.
 
 ## 8. Feedback
 
@@ -134,6 +134,7 @@ The server flashes `back()->with('success'|'warning'|'error', __('...'))` (warni
 | Follow a notification's link | `NotificationService::safeUrl()` | another `str_starts_with('/')` check |
 | Panel color and font | `Modules\Core\Support\DashboardTheme` (settings `dashboard_color`, `dashboard_font`) | hard-coded brand colors |
 | Texts in Vue | `t('English key')` from `@/lib/i18n`, Arabic in the module `Lang/ar.json` | Arabic text in a `.vue` file |
+| Choose one value from a list (form field, table filter, page size, a select in a table cell) | `resources/js/Components/form/SelectInput.vue` in forms (label/error/hint + scalar `v-model`, `placeholder` = the empty choice → null, `matchValue`); bare `SelectBox.vue` elsewhere: searchable reka-ui Combobox, `size` `normal`/`compact`, `triggerClass` to match neighbours (`cellSelect` from `items-grid/classes.ts` in document lines), `searchable: false` for short fixed lists, values compared as text. Keyboard like a native select (↓/Enter/Space/a typed letter opens, Tab picks what was moved to and goes on, Delete clears); the list is portalled, so it works in cells, modals and popovers. Long lists: `RemoteSelect`; many values: `MultiSelect`; a tree: `TreeSelect` | a native `<select>`, a combobox per page |
 | Height and corners of a field or button | `h-control` (34px) / `h-control-sm` (28px), `rounded-control` (6px); fields take `controlClasses`, buttons `buttonClasses()` / `<Button>` | `h-9`, `h-10`, `rounded-lg` on a field |
 | Page width and side gutter | `max-w-page` (1280px) and `px-gutter` (30px) from `admin.css`; a bar that bleeds to the page edge uses `lg:-mx-gutter` | `max-w-[1440px]`, `lg:px-8`, `-mx-8` |
 | Password field (show/hide button) | `resources/js/Components/form/PasswordInput.vue`; a link on the label line goes in Field's `#aside` slot | `type="password"` on a TextInput |

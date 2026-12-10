@@ -2,6 +2,7 @@
 import { router, type InertiaForm } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
 
+import SelectBox from '@/Components/form/SelectBox.vue';
 import SelectInput from '@/Components/form/SelectInput.vue';
 import TextInput from '@/Components/form/TextInput.vue';
 import Button from '@/Components/ui/Button.vue';
@@ -10,7 +11,7 @@ import { t } from '@/lib/i18n';
 import { Check, CircleCheck, ExternalLink, X } from '@/lib/icons';
 import { route } from '@/lib/route';
 
-import { cellInput, numberInput } from '../../parts/items-grid/classes';
+import { cellSelect, numberInput } from '../../parts/items-grid/classes';
 import { postJson, warehouseContext } from '../parts/api';
 import DocumentAlert from '../parts/DocumentAlert.vue';
 import LinesTable from '../parts/LinesTable.vue';
@@ -227,10 +228,15 @@ const columns = computed(() => (props.canSeeCost ? 7 : 6));
                     </td>
                     <td class="px-2 py-1">
                         <template v-if="!readonly">
-                            <select v-model="line.location_id" :class="[cellInput, 'w-44']">
-                                <option :value="null">{{ t('Auto (primary first)') }}</option>
-                                <option v-for="location in context.locations" :key="location.value" :value="location.value">{{ location.label }}</option>
-                            </select>
+                            <SelectBox
+                                v-model="line.location_id"
+                                class="w-44"
+                                size="compact"
+                                :trigger-class="cellSelect"
+                                :options="context.locations"
+                                :placeholder="t('Auto (primary first)')"
+                                :aria-label="t('Location')"
+                            />
                             <div v-if="context.placements[line.product_id]?.length" class="mt-1 flex flex-wrap gap-1">
                                 <span
                                     v-for="place in context.placements[line.product_id]"

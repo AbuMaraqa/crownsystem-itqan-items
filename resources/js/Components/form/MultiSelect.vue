@@ -4,6 +4,7 @@ import { ComboboxAnchor, ComboboxContent, ComboboxEmpty, ComboboxInput, Combobox
 import { computed, ref, useId, watch } from 'vue';
 
 import { t } from '@/lib/i18n';
+import { matchesWords, optionSearchText, searchWords } from '@/lib/searchText';
 
 import Field from './Field.vue';
 import ItemOption from './ItemOption.vue';
@@ -40,8 +41,9 @@ watch(search, (term) => {
 const visible = computed(() => {
     if (props.remote) return props.options;
 
-    const term = search.value.trim().toLowerCase();
-    return term ? props.options.filter((option) => option.label.toLowerCase().includes(term)) : props.options;
+    // Every typed word, Arabic letter forms and digits unified (the same search as SelectBox).
+    const words = searchWords(search.value);
+    return words.length ? props.options.filter((option) => matchesWords(optionSearchText(option), words)) : props.options;
 });
 
 const labelOf = (value: string | number): string =>

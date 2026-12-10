@@ -6,6 +6,7 @@
 import { router, useForm, usePage } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
+import SelectBox from '@/Components/form/SelectBox.vue';
 import type { Option } from '@/Components/form/SelectInput.vue';
 import Button from '@/Components/ui/Button.vue';
 import Card from '@/Components/ui/Card.vue';
@@ -59,11 +60,13 @@ const allErrors = computed(() => Object.values(page.props.errors ?? {}).filter(B
 
 const cell = 'h-9 py-1';
 const control = [controlClasses, cell];
+/** The selects of the rows: compact, as tall as the inputs beside them. */
+const selectHeight = 'h-9';
 
 /* ---------- units ---------- */
 
 const editingUnit = ref<number | null>(null);
-const unitForm = useForm({ unit_id: '' as number | string, factor: '' as number | string });
+const unitForm = useForm({ unit_id: '' as number | string | null, factor: '' as number | string });
 
 function editUnit(row: UnitRow): void {
     editingUnit.value = row.id;
@@ -94,6 +97,8 @@ async function deleteUnit(row: UnitRow): Promise<void> {
 
 const editingBarcode = ref<number | null>(null);
 const barcodeForm = useForm({ barcode: '', product_unit_id: '' as number | string | null, pack_quantity: 1 as number | string, is_prefix: false });
+/** The base unit is the empty choice; the equivalent units follow. */
+const barcodeUnitOptions = computed<Option[]>(() => props.units.map((row) => ({ value: row.id, label: row.unit })));
 
 function editBarcode(row: BarcodeRow): void {
     editingBarcode.value = row.id;
@@ -123,6 +128,11 @@ async function deleteBarcode(row: BarcodeRow): Promise<void> {
 }
 
 /* ---------- prices ---------- */
+
+/** A list's price can follow any other list. */
+const sourceOptions = computed<Record<number, Option[]>>(() =>
+    Object.fromEntries(props.priceLists.map((list) => [list.id, props.priceLists.filter((other) => other.id !== list.id).map((other) => ({ value: other.id, label: other.name }))])),
+);
 
 const priceForm = useForm({ prices: JSON.parse(JSON.stringify(props.prices)) as Record<string, Record<string, PriceCell>> });
 
@@ -174,10 +184,7 @@ function savePrices(): void {
                         </tr>
                         <tr class="bg-surface">
                             <td class="px-3 py-2">
-                                <select v-model="unitForm.unit_id" :aria-label="t('Unit')" :class="control">
-                                    <option value="">{{ t('Select') }}</option>
-                                    <option v-for="option in unitOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-                                </select>
+                                <SelectBox v-model="unitForm.unit_id" size="compact" :trigger-class="selectHeight" :options="unitOptions" :placeholder="t('Select')" :aria-label="t('Unit')" />
                             </td>
                             <td class="px-3 py-2">
                                 <input v-model="unitForm.factor" type="text" inputmode="decimal" placeholder="12" :aria-label="t('Base Units in This Unit')" :class="control" />
@@ -222,10 +229,14 @@ function savePrices(): void {
                         <tr class="bg-surface">
                             <td class="px-3 py-2"><input v-model="barcodeForm.barcode" type="text" dir="ltr" :aria-label="t('Barcode')" :class="control" /></td>
                             <td class="px-3 py-2">
-                                <select v-model="barcodeForm.product_unit_id" :aria-label="t('Unit')" :class="control">
-                                    <option value="">{{ product.base_unit }}</option>
-                                    <option v-for="row in units" :key="row.id" :value="row.id">{{ row.unit }}</option>
-                                </select>
+                                <SelectBox
+                                    v-model="barcodeForm.product_unit_id"
+                                    size="compact"
+                                    :trigger-class="selectHeight"
+                                    :options="barcodeUnitOptions"
+                                    :placeholder="product.base_unit"
+                                    :aria-label="t('Unit')"
+                                />
                             </td>
                             <td class="px-3 py-2"><input v-model="barcodeForm.pack_quantity" type="text" inputmode="decimal" :aria-label="t('Pack Quantity')" :class="control" /></td>
                             <td class="px-3 py-2"><input v-model="barcodeForm.is_prefix" type="checkbox" :aria-label="t('Prefix')" class="size-4 rounded accent-brand-500" /></td>
@@ -277,10 +288,14 @@ function savePrices(): void {
                                         />
                                     </td>
                                     <td class="min-w-36 px-3 py-2">
-                                        <select v-model="priceForm.prices[list.id][unit.id].source_price_list_id" :aria-label="`${list.name} - ${unit.label} - ${t('Source List')}`" :class="control">
-                                            <option :value="null">{{ t('None') }}</option>
-                                            <option v-for="source in priceLists.filter((other) => other.id !== list.id)" :key="source.id" :value="source.id">{{ source.name }}</option>
-                                        </select>
+                                        <SelectBox
+                                            v-model="priceForm.prices[list.id][unit.id].source_price_list_id"
+                                            size="compact"
+                                            :trigger-class="selectHeight"
+                                            :options="sourceOptions[list.id] ?? []"
+                                            :placeholder="t('None')"
+                                            :aria-label="`${list.name} - ${unit.label} - ${t('Source List')}`"
+                                        />
                                     </td>
                                     <td class="min-w-24 px-3 py-2">
                                         <input v-model="priceForm.prices[list.id][unit.id].source_factor" type="text" inputmode="decimal" :aria-label="`${list.name} - ${unit.label} - ${t('Factor')}`" :class="control" />

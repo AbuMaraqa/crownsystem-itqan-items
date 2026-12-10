@@ -13,6 +13,7 @@ import { X } from '@/lib/icons';
 import { computed, ref, useId } from 'vue';
 
 import { t } from '@/lib/i18n';
+import { matchesWords, normalizeSearch, searchWords } from '@/lib/searchText';
 
 import Field from './Field.vue';
 import TreeSelectNode, { type TreeNode } from './TreeSelectNode.vue';
@@ -63,18 +64,20 @@ function initialExpanded(): Set<string> {
 
 const expanded = ref(initialExpanded());
 
-function matching(nodes: TreeNode[], term: string): TreeNode[] {
+/** Every typed word in the label (Arabic letter forms and digits unified, as in every select). */
+function matching(nodes: TreeNode[], words: string[]): TreeNode[] {
     return nodes.flatMap((node) => {
-        if (node.label.toLowerCase().includes(term)) return [node];
+        if (matchesWords(normalizeSearch(node.label), words)) return [node];
 
-        const children = matching(node.children ?? [], term);
+        const children = matching(node.children ?? [], words);
 
         return children.length ? [{ ...node, children }] : [];
     });
 }
 
-const term = computed(() => search.value.trim().toLowerCase());
-const visible = computed(() => (term.value ? matching(props.nodes, term.value) : props.nodes));
+const words = computed(() => searchWords(search.value));
+const searching = computed(() => words.value.length > 0);
+const visible = computed(() => (searching.value ? matching(props.nodes, words.value) : props.nodes));
 
 function find(nodes: TreeNode[], key: string): TreeNode | undefined {
     for (const node of nodes) {
@@ -136,7 +139,7 @@ function toggleBranch(value: string | number): void {
                     :selected="selectedKeys"
                     :disabled="disabledKeys"
                     :expanded="expanded"
-                    :all-open="!!term"
+                    :all-open="searching"
                     @choose="choose"
                     @toggle="toggleBranch"
                 />
