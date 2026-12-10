@@ -79,7 +79,7 @@ async function remove(): Promise<void> {
             <Badge v-if="record.status" :tone="record.status.tone" dot>{{ record.status.label }}</Badge>
             <Button v-if="record.can_start && can('Production Order Start')" variant="light" :loading="form.processing" @click="stage('start')"><Play />{{ t('Start Production') }}</Button>
             <Button v-if="record.can_complete && can('Production Order Complete')" variant="primary" :loading="form.processing" @click="complete"><CircleCheck />{{ t('Post Production') }}</Button>
-            <Button v-if="record.can_reopen && can('Production Order Complete')" @click="reopen"><Returns />{{ t('Reopen') }}</Button>
+            <Button v-if="record.can_reopen && can('Production Order Reopen')" @click="reopen"><Returns />{{ t('Reopen') }}</Button>
             <Button v-if="record.can_cancel && can('Production Order Cancel')" variant="danger" @click="cancel"><X />{{ t('Cancel') }}</Button>
             <Button v-if="record.can_delete && can('Production Order Delete')" variant="ghost" :aria-label="t('Delete')" @click="remove"><Trash2 /></Button>
         </template>

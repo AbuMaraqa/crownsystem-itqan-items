@@ -5,6 +5,7 @@ namespace Modules\Accounting\database\seeders;
 use Illuminate\Database\Seeder;
 use Modules\Accounting\Support\InventoryPermissions;
 use Modules\Accounting\Support\LedgerPermissions;
+use Modules\Accounting\Support\ProductionPermissions;
 use Modules\Accounting\Support\PurchasingPermissions;
 use Modules\Accounting\Support\SalesPermissions;
 use Spatie\Permission\Models\Permission;
@@ -109,16 +110,6 @@ class PermissionSeeder extends Seeder
                 'Sales Order Prepare',
                 'Sales Order Invoice',
                 'Sales Order Cancel',
-            ],
-            'Production Order Management' => [
-                'Production Order View List',
-                'Production Order Create',
-                'Production Order Update',
-                'Production Order Delete',
-                'Production Order View',
-                'Production Order Start',
-                'Production Order Complete',
-                'Production Order Cancel',
             ],
             'Sales Invoice Management' => [
                 'Sales Invoice View List',
@@ -250,6 +241,7 @@ class PermissionSeeder extends Seeder
         }
 
         InventoryPermissions::sync();
+        ProductionPermissions::sync();
         LedgerPermissions::sync();
         PurchasingPermissions::sync();
         SalesPermissions::sync();

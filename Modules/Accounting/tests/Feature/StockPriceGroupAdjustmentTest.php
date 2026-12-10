@@ -52,7 +52,7 @@ class StockPriceGroupAdjustmentTest extends TestCase
         parent::setUp();
 
         $this->withoutMiddleware([LocaleSessionRedirect::class, LaravelLocalizationRedirectFilter::class]);
-        $permissions = ['Stock Adjustment View List', 'Stock Adjustment Create', 'Stock Adjustment Update', 'Stock Adjustment Post', 'Stock Adjustment Cancel', 'Stock Value View'];
+        $permissions = ['Stock Adjustment View List', 'Stock Adjustment Create', 'Stock Adjustment Update', 'Stock Adjustment Post', 'Stock Adjustment Cancel', 'Stock Adjustment Cost Update', 'Stock Value View'];
 
         foreach ([...$permissions, StockLedgerService::NEGATIVE_STOCK_PERMISSION] as $name) {
             Permission::findOrCreate($name, 'web');
@@ -229,24 +229,24 @@ class StockPriceGroupAdjustmentTest extends TestCase
         $this->assertSame(-20.0, $this->ledgerValue($count));
     }
 
-    public function test_a_count_surplus_enters_at_the_typed_cost_or_the_group_average(): void
+    public function test_a_count_surplus_enters_at_the_typed_cost_or_the_last_cost(): void
     {
         $white = $this->groups['white'];
         $this->openGroup($this->warehouse, $white, 50, 4);
         $this->openGroup($this->warehouse, $white, 50, 6);
 
-        // بلا كلفة مكتوبة: متوسط الكيلو 500 ÷ 100 = 5، فالزيادة 4 × 5 = 20.
-        $average = $this->postCount([['category_finish_id' => $white->id, 'counted_quantity' => 104]]);
-        $this->assertSame([4.0, 5.0, 20.0], [(float) $average->items->sole()->quantity, (float) $average->items->sole()->unit_cost, (float) $average->items->sole()->total_cost]);
+        // بلا كلفة مكتوبة: آخر كلفة في المخزن (آخر طبقة 6)، فالزيادة 4 × 6 = 24.
+        $lastCost = $this->postCount([['category_finish_id' => $white->id, 'counted_quantity' => 104]]);
+        $this->assertSame([4.0, 6.0, 24.0], [(float) $lastCost->items->sole()->quantity, (float) $lastCost->items->sole()->unit_cost, (float) $lastCost->items->sole()->total_cost]);
         $this->assertSame(104.0, $this->groupKg($white));
-        $this->assertSame(520.0, $this->groupValue($white));
+        $this->assertSame(524.0, $this->groupValue($white));
 
         // بكلفة مكتوبة 7: الزيادة 2 × 7 = 14.
         $typed = $this->postCount([['category_finish_id' => $white->id, 'counted_quantity' => 106, 'unit_cost' => 7]]);
         $this->assertSame([2.0, 14.0], [(float) $typed->items->sole()->quantity, (float) $typed->items->sole()->total_cost]);
-        $this->assertSame(534.0, $this->groupValue($white));
-        $this->assertSame(534.0, $this->accountBalance($this->inventoryAccount($this->warehouse)));
-        $this->assertSame(-34.0, $this->accountBalance($this->mappedAccount(InventoryAccounts::SHRINKAGE_KEY)));
+        $this->assertSame(538.0, $this->groupValue($white));
+        $this->assertSame(538.0, $this->accountBalance($this->inventoryAccount($this->warehouse)));
+        $this->assertSame(-38.0, $this->accountBalance($this->mappedAccount(InventoryAccounts::SHRINKAGE_KEY)));
     }
 
     public function test_the_count_sheet_puts_a_weighed_group_row_before_its_colours(): void

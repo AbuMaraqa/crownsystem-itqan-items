@@ -73,6 +73,9 @@ class WeightLineStockTest extends TestCase
         parent::setUp();
 
         $this->actingAs(User::factory()->create());
+        // التسويات هنا تكتب كلفة الزيادة يدوياً.
+        Permission::firstOrCreate(['name' => 'Stock Adjustment Cost Update', 'guard_name' => 'web']);
+        auth()->user()->givePermissionTo('Stock Adjustment Cost Update');
         $this->supplier = User::factory()->create(['name' => 'مورد']);
         $this->customer = User::factory()->create(['name' => 'زبون']);
         $this->currency = Currency::create([
