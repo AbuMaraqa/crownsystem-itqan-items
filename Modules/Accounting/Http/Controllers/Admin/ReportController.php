@@ -257,7 +257,8 @@ class ReportController extends Controller
         $kind = $kind === 'payable' ? 'payable' : 'receivable';
         $asOf = $request->dateFilter('asOf') ?? now()->toDateString();
         $report = $this->reports->aging($kind, $asOf);
-        $money = fn (float $value) => $value > 0 ? Number::money($value) : '';
+        // «غير مخصص / أخرى» قد يكون سالباً (سند قبض لم يُخصَّص).
+        $money = fn (float $value) => $value != 0.0 ? Number::money($value) : '';
 
         return Inertia::render('Accounting/Report/Aging', [
             'kind' => $kind,
@@ -287,7 +288,7 @@ class ReportController extends Controller
         $lines = $report['rows']->map(fn (array $row) => [
             $row['client']?->name ?? '-',
             (int) $row['invoices'],
-            ...array_map(fn (string $key) => (float) $row[$key] > 0 ? $row[$key] : null, $keys),
+            ...array_map(fn (string $key) => (float) $row[$key] != 0.0 ? $row[$key] : null, $keys),
             $row['total'],
         ])->push([__('Total'), null, ...array_map(fn (string $key) => $report['totals'][$key], $keys), $report['totals']['total']]);
 
