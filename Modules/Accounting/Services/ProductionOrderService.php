@@ -217,8 +217,10 @@ class ProductionOrderService
                 throw new DomainException(__('Only completed production orders can be reopened.'));
             }
 
-            app(StockLedgerService::class)->reverse($order, now()->toDateString());
-            $this->voidInventoryJournal($order, __('Reopening of').' '.$order->reference_no);
+            // تاريخ واحد لعكس المخزون والقيد: تاريخ الامر ان كان شهره مفتوحاً، والا اليوم.
+            $date = app(JournalEntryService::class)->postableDate($order->order_date->toDateString());
+            app(StockLedgerService::class)->reverse($order, $date);
+            $this->voidInventoryJournal($order, __('Reopening of').' '.$order->reference_no, $date);
 
             $order->update(['status' => ProductionOrderStatus::IN_PROGRESS->value(), 'completed_at' => null, 'journal_entry_id' => null]);
 

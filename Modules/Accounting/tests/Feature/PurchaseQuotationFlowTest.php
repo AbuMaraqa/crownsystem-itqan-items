@@ -252,11 +252,11 @@ class PurchaseQuotationFlowTest extends TestCase
         ]);
         $invoice = $service->post($invoice);
 
-        // البضاعة دخلت بكلفة مؤقتة (متوسط تكلفة الصنف من مشترياته 8)، والفاتورة بسعر 9: الفرق 10 فرق سعر.
+        // البضاعة دخلت بكلفة مؤقتة (متوسط تكلفة الصنف 8)، والفاتورة بسعر 9 تعيد تقييمها (IAS 2): 90 في المخزون ولا فرق سعر.
         $this->assertSame(PurchaseInvoiceStatus::POSTED, $invoice->status);
-        $this->assertSame(80.0, $this->balance($this->warehouseAccount()));
+        $this->assertSame(90.0, $this->balance($this->warehouseAccount()));
         $this->assertSame(0.0, $this->balance($this->account('2125')));
-        $this->assertSame(10.0, $this->balance($this->account('5115')));
+        $this->assertSame(0.0, $this->balance($this->account('5115')));
     }
 
     public function test_cancelling_the_invoice_returns_the_quotation_to_approved(): void

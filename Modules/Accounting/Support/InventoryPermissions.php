@@ -9,6 +9,9 @@ use Spatie\Permission\PermissionRegistrar;
 
 class InventoryPermissions
 {
+    // كلفة تُكتب يدوياً على زيادة تسوية او جرد؛ بدونها تدخل الزيادة بآخر كلفة (FIFO).
+    public const ADJUSTMENT_COST_PERMISSION = 'Stock Adjustment Cost Update';
+
     public const GROUPS = [
         'Warehouse Location Management' => [
             'Warehouse Location View List',
@@ -57,6 +60,7 @@ class InventoryPermissions
             'Stock Adjustment Delete',
             'Stock Adjustment Post',
             'Stock Adjustment Cancel',
+            self::ADJUSTMENT_COST_PERMISSION,
         ],
     ];
 

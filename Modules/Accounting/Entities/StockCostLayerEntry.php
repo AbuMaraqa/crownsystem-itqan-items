@@ -15,6 +15,9 @@ class StockCostLayerEntry extends Model
 
     public const REVALUE = 'revalue';
 
+    // دخول سوّى طبقة سالبة (رصيد سالب): الكمية والقيمة التي اعادتها الى الصفر.
+    public const SETTLE = 'settle';
+
     protected $fillable = [
         'stock_cost_layer_id',
         'stock_movement_id',

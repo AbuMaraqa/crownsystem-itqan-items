@@ -371,5 +371,7 @@
     "Save Limits": "حفظ الحدود",
     "You do not have permission to change the stock limits.": "لا تملك صلاحية تعديل حدود المخزون.",
     "Limits Change Log": "سجل تعديل الحدود",
-    "Max / Min 1 / Min 2": "الأعلى / الأدنى 1 / الأدنى 2"
+    "Max / Min 1 / Min 2": "الأعلى / الأدنى 1 / الأدنى 2",
+    "Stock Adjustment Cost Update": "التسويات والجرد - تعديل التكلفة",
+    "Last Cost": "آخر كلفة"
 }

@@ -18,6 +18,7 @@ use Modules\Accounting\Enums\ConsolidatedPurchaseOrderStatus;
 use Modules\Accounting\Enums\FinancialEntryStatus;
 use Modules\Accounting\Enums\ShippingClassification;
 use Modules\Accounting\Services\AccountingPdfService;
+use Modules\Accounting\Services\ConsolidatedPurchaseOrderService;
 use Modules\Accounting\Services\PurchaseOrderService;
 use Modules\Accounting\tests\Feature\Concerns\PriceGroupFixtures;
 use Modules\Accounting\tests\Unit\ConsolidatedTestFactory;
@@ -528,5 +529,32 @@ class ConsolidatedPurchaseOrderPagesTest extends TestCase
         $this->getJson(route('accounting.consolidated-purchase-orders.picker.purchase-orders'))->assertOk();
         $this->post($this->tab($order, 'notes'), ['note' => 'x'])->assertForbidden();
         $this->assertSame(1, $order->items()->count());
+    }
+
+    public function test_a_cancelled_or_ready_order_is_not_editable(): void
+    {
+        $this->signIn();
+        $order = $this->consolidated();
+        $service = app(ConsolidatedPurchaseOrderService::class);
+        $item = $order->items()->firstOrFail();
+
+        foreach ([ConsolidatedPurchaseOrderStatus::READY_FOR_INVOICING, ConsolidatedPurchaseOrderStatus::CANCELLED] as $status) {
+            $order->update(['status' => $status->value()]);
+
+            try {
+                $service->updateHeader($order->refresh(), ['notes' => 'x']);
+                $this->fail('A '.$status->name.' order must not be editable.');
+            } catch (\DomainException) {
+            }
+
+            try {
+                $service->deleteItem($item);
+                $this->fail('A '.$status->name.' order must not lose items.');
+            } catch (\DomainException) {
+            }
+        }
+
+        $this->assertSame(1, $order->items()->count());
+        $this->assertNull($order->refresh()->notes);
     }
 }

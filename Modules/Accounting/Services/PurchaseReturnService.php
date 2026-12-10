@@ -64,11 +64,9 @@ class PurchaseReturnService
 
     public function update(PurchaseReturn $return, array $data): PurchaseReturn
     {
-        if (! $return->canBeEdited()) {
-            throw new DomainException(__('Only draft purchase returns can be updated.'));
-        }
-
         return DB::transaction(function () use ($return, $data) {
+            // الحالة تُفحص بعد قفل الصف: نسخة قديمة من المسودة لا تعدّل مرتجعاً رُحِّل.
+            $return = $this->lockedDraft($return, __('Only draft purchase returns can be updated.'));
             // فاتورة المرتجع لا تتغير بعد انشائه.
             $invoice = $this->returnableInvoice($return->purchase_invoice_id);
             $header = $this->normalizeHeader($data, $invoice);
@@ -83,12 +81,14 @@ class PurchaseReturnService
 
     public function delete(PurchaseReturn $return): void
     {
-        if (! $return->canBeEdited()) {
-            throw new DomainException(__('Only draft purchase returns can be deleted.'));
-        }
-
         DB::transaction(function () use ($return) {
+            $return = $this->lockedDraft($return, __('Only draft purchase returns can be deleted.'));
             $return->load('journalEntry.lines');
+
+            // قيد مرحّل لا يُحذف ابداً؛ يُلغى بقيد عكسي من الغاء المستند.
+            if ($return->journalEntry && $return->journalEntry->status !== JournalEntryStatus::DRAFT) {
+                throw new DomainException(__('This document has a posted journal entry; cancel the document instead of deleting it.'));
+            }
 
             if ($return->journalEntry) {
                 $return->journalEntry->lines()->delete();
@@ -267,6 +267,17 @@ class PurchaseReturnService
             'purchase_invoice_item_id',
             'purchase_invoice_item_piece_id'
         );
+    }
+
+    private function lockedDraft(PurchaseReturn $return, string $message): PurchaseReturn
+    {
+        $locked = PurchaseReturn::query()->lockForUpdate()->findOrFail($return->id);
+
+        if (! $locked->canBeEdited()) {
+            throw new DomainException($message);
+        }
+
+        return $locked;
     }
 
     private function returnableInvoice(mixed $invoiceId, bool $lock = false): PurchaseInvoice

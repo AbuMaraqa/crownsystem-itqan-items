@@ -25,8 +25,9 @@ use Modules\Items\Support\PriceGroupSearch;
  *
  * - الدخول بكلفته (سعر الشراء بالعملة الاساسية) يضيف طبقة في مخزنه.
  * - الخروج يستهلك اقدم طبقات الصنف في نفس المخزن بسعرها، ولو كان صفراً، كما في اتقان
- *   (Cost-System=FIFO)؛ ما زاد على الطبقات تكلفته صفر. ويُمنع ان كانت الكمية غير كافية،
- *   الا لمن له صلاحية الرصيد السالب (NegativeAmount في اتقان) فيصبح الرصيد سالباً.
+ *   (Cost-System=FIFO)؛ رصيد قديم بلا طبقة تكلفته صفر. ويُمنع ان كانت الكمية غير كافية،
+ *   الا لمن له صلاحية الرصيد السالب (NegativeAmount في اتقان) فيصبح الرصيد سالباً: النقص
+ *   يُكلَّف بآخر كلفة في طبقة سالبة، والدخول التالي يسوّيه اولاً وفرقه على تكلفة البضاعة المباعة.
  * - العكس يعيد نفس الطبقات تماماً: كل استهلاك مربوط بحركته. عكس دخول استُهلكت طبقته يُمنع.
  * - النقل يحمل الطبقات بسعرها وترتيبها، فلا تتغير القيمة الكلية.
  * - خروج بلا موقع محدد يسحب من الموقع الاساسي ثم الاضافية ثم غير المحدد.
@@ -73,8 +74,13 @@ class StockLedgerService
             };
             $weight = round((float) ($data['weight'] ?? 0), 4);
             $locationId = (int) ($data['location_id'] ?? 0);
+            // نقص المخزن قبل هذا الدخول (رصيد سالب بالصلاحية) يُسوّى منه اولاً.
+            $shortfall = $isGroupPiece ? 0.0 : max(-$this->warehouseBalance($key, $warehouseId), 0.0);
 
-            $this->applyCost($this->lockedCost($key), $quantity, $totalCost, $unitCost);
+            $cost = $this->lockedCost($key);
+            // ProductCost بكمية صفر او سالبة قيمته صفر، فلا يحمل قيمة الطبقات السالبة.
+            $costWasEmpty = (float) $cost->quantity <= self::EPSILON;
+            $this->applyCost($cost, $quantity, $totalCost, $unitCost);
 
             $balance = $this->lockedBalance($key, $warehouseId, $locationId);
             $balance->quantity = round((float) $balance->quantity + $quantity, 4);
@@ -85,6 +91,10 @@ class StockLedgerService
 
             if (! $isGroupPiece) {
                 $this->addLayers($movement, $quantity, $unitCost, $totalCost, $carried);
+
+                if ($shortfall > self::EPSILON) {
+                    $this->settleShortfall($movement, $key, $warehouseId, min($shortfall, $quantity), $cost, $costWasEmpty, $data);
+                }
             }
 
             $this->syncProductStock($key);
@@ -291,6 +301,22 @@ class StockLedgerService
     public function groupOnHand(int $categoryFinishId, ?int $warehouseId = null): float
     {
         return $this->balanceOf(StockKey::group($categoryFinishId), $warehouseId, null);
+    }
+
+    /**
+     * الرصيد كما كان في نهاية تاريخ معيّن (للجرد): الرصيد الحالي ناقص حركات ما بعد ذلك التاريخ،
+     * فلا تدخل فيه حركة مؤرخة بعده ولو رُحّلت قبله. يصح لرصيد قديم بلا حركات ايضاً.
+     */
+    public function onHandAt(StockKey $key, int $warehouseId, ?int $locationId, string $date): float
+    {
+        $later = (float) StockMovement::query()
+            ->where($key->column, $key->id)
+            ->where('warehouse_id', $warehouseId)
+            ->when($locationId !== null, fn ($query) => $query->where('location_id', (int) $locationId))
+            ->whereDate('movement_date', '>', $date)
+            ->sum('quantity');
+
+        return round($this->balanceOf($key, $warehouseId, $locationId) - $later, 4);
     }
 
     private function balanceOf(StockKey $key, ?int $warehouseId, ?int $locationId): float
@@ -502,25 +528,35 @@ class StockLedgerService
             ->with('layer')
             ->get();
 
+        $reversed = 0.0;
+
         foreach ($entries as $entry) {
             $layer = $entry->layer;
+            $atEntry = (float) $entry->remaining_at_entry;
+            $left = min((float) $layer->remaining_quantity, $atEntry);
+            // ما صُرف من الطبقة بعد التقييم حمل نصيبه الى تكلفة البضاعة المباعة؛ يُعكس نصيب الباقي فقط.
+            $whole = $left + self::EPSILON >= $atEntry;
+            $share = $whole ? (float) $entry->value : round((float) $entry->value * max($left, 0.0) / $atEntry, 4);
 
-            if ((float) $layer->remaining_quantity + self::EPSILON < (float) $entry->remaining_at_entry) {
-                throw new DomainException(__('Cannot cancel: :item was already issued from the warehouse (available :available, required :required).', [
-                    'item' => $this->productLabel($key),
-                    'available' => $this->formatQuantity((float) $layer->remaining_quantity),
-                    'required' => $this->formatQuantity((float) $entry->remaining_at_entry),
-                ]));
-            }
-
-            $layer->remaining_value = round((float) $layer->remaining_value - (float) $entry->value, 4);
-            $layer->unit_cost = $entry->previous_unit_cost;
+            $layer->remaining_value = round((float) $layer->remaining_value - $share, 4);
+            $layer->unit_cost = $whole || (float) $layer->remaining_quantity <= self::EPSILON
+                ? $entry->previous_unit_cost
+                : round((float) $layer->remaining_value / (float) $layer->remaining_quantity, 6);
             $layer->save();
             $entry->delete();
+            $reversed = round($reversed + $share, 4);
         }
 
-        $this->applyCost($cost, 0.0, -(float) $movement->total_cost);
-        $this->record($payload, 0, 0.0, 0.0, 0.0, -(float) $movement->total_cost);
+        $this->applyCost($cost, 0.0, -$reversed);
+        $this->record($payload, 0, 0.0, 0.0, 0.0, -$reversed);
+
+        // قيد المستند الملغى يعكس التقييم كله؛ نصيب ما صُرف يعود من تكلفة البضاعة المباعة الى
+        // حساب المخزن، فيبقى الحساب = قيمة الطبقات.
+        $consumed = round((float) $movement->total_cost - $reversed, 4);
+
+        if ($consumed != 0.0) {
+            $this->postCostOfSalesAdjustment($payload, (int) $payload['warehouse_id'], -$consumed, 'RevaluationReversal', __('Revaluation reversal'));
+        }
     }
 
     /**
@@ -581,8 +617,9 @@ class StockLedgerService
     }
 
     /**
-     * يستهلك الكمية من اقدم طبقات الصنف في المخزن. ما زاد على الطبقات بلا كلفة، كما في اتقان
-     * حين لا يبقى سطر شراء يُربط به الخروج.
+     * يستهلك الكمية من اقدم طبقات الصنف في المخزن. رصيد قديم بلا طبقة (قبل الطبقات) يخرج بلا
+     * كلفة كما في اتقان. ما زاد على الرصيد نفسه (رصيد سالب بالصلاحية) يُكلَّف بآخر كلفة في طبقة
+     * سالبة معلّقة يسوّيها الدخول التالي (settleShortfall)، فلا تبقى طبقات وهمية (IAS 2).
      *
      * @return array<int, array{stock_cost_layer_id:int, kind:string, quantity:float, value:float}>
      */
@@ -596,6 +633,8 @@ class StockLedgerService
             ->orderBy('id')
             ->lockForUpdate()
             ->get();
+        // ما في المخزن بلا طبقة: الرصيد الحالي ناقص باقي الطبقات.
+        $withoutLayer = max(round($this->warehouseBalance($key, $warehouseId) - (float) $layers->sum('remaining_quantity'), 4), 0.0);
         $entries = [];
         $needed = $quantity;
 
@@ -617,7 +656,151 @@ class StockLedgerService
             $needed = round($needed - $take, 4);
         }
 
+        $needed = round($needed - min($needed, $withoutLayer), 4);
+
+        if ($needed > self::EPSILON) {
+            $lastCost = $this->lastCost($key, $warehouseId);
+            $value = round($needed * $lastCost, 4);
+            $layer = StockCostLayer::query()->create([
+                ...$key->attributes(),
+                'warehouse_id' => $warehouseId,
+                'stock_movement_id' => null,
+                'sequence' => 0,
+                'quantity' => -$needed,
+                'remaining_quantity' => -$needed,
+                'unit_cost' => $lastCost,
+                'remaining_value' => -$value,
+            ]);
+            $layer->update(['sequence' => $layer->id]);
+
+            $entries[] = ['stock_cost_layer_id' => $layer->id, 'kind' => StockCostLayerEntry::ISSUE, 'quantity' => $needed, 'value' => $value];
+        }
+
         return $entries;
+    }
+
+    /**
+     * يسوّي نقص المخزن بالدخول الجديد: الكمية تُؤخذ من طبقات هذا الدخول بكلفتها وتُعيد الطبقات
+     * السالبة (الاقدم اولاً) الى الصفر، ونقص قديم بلا طبقة خرج بلا كلفة. الفرق بين كلفة الدخول
+     * وما قُيِّد على الخروج يذهب الى تكلفة البضاعة المباعة بقيد من حساب مخزون المستودع.
+     */
+    private function settleShortfall(StockMovement $movement, StockKey $key, int $warehouseId, float $quantity, ProductCost $cost, bool $costWasEmpty, array $data): void
+    {
+        $own = StockCostLayer::query()->where('stock_movement_id', $movement->id)->orderBy('sequence')->orderBy('id')->lockForUpdate()->get();
+        $consumedValue = 0.0;
+        $left = $quantity;
+
+        foreach ($own as $layer) {
+            if ($left <= self::EPSILON) {
+                break;
+            }
+
+            $available = (float) $layer->remaining_quantity;
+            $take = round(min($available, $left), 4);
+            $value = abs($take - $available) < self::EPSILON ? (float) $layer->remaining_value : round($take * (float) $layer->unit_cost, 4);
+            $layer->remaining_quantity = round($available - $take, 4);
+            $layer->remaining_value = round((float) $layer->remaining_value - $value, 4);
+            $layer->save();
+            $consumedValue = round($consumedValue + $value, 4);
+            $left = round($left - $take, 4);
+        }
+
+        $pending = StockCostLayer::query()
+            ->where($key->column, $key->id)
+            ->where('warehouse_id', $warehouseId)
+            ->where('remaining_quantity', '<', 0)
+            ->orderBy('sequence')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+        $restored = 0.0;
+        $left = $quantity;
+        $entries = [];
+
+        foreach ($pending as $layer) {
+            if ($left <= self::EPSILON) {
+                break;
+            }
+
+            $open = -(float) $layer->remaining_quantity;
+            $take = round(min($open, $left), 4);
+            $value = abs($take - $open) < self::EPSILON ? -(float) $layer->remaining_value : round($take * (float) $layer->unit_cost, 4);
+            $layer->remaining_quantity = round((float) $layer->remaining_quantity + $take, 4);
+            $layer->remaining_value = round((float) $layer->remaining_value + $value, 4);
+            $layer->save();
+            $entries[] = ['stock_cost_layer_id' => $layer->id, 'kind' => StockCostLayerEntry::SETTLE, 'quantity' => $take, 'value' => $value];
+            $restored = round($restored + $value, 4);
+            $left = round($left - $take, 4);
+        }
+
+        $this->linkEntries($movement, $entries);
+        $difference = round($consumedValue - $restored, 4);
+        $this->applyCost($cost, 0.0, -($costWasEmpty ? $consumedValue : $difference));
+
+        if ($difference != 0.0) {
+            $this->postCostOfSalesAdjustment($data, $warehouseId, $difference, 'NegativeStockSettlement', __('Negative stock settlement'));
+        }
+    }
+
+    /**
+     * قيد بين تكلفة البضاعة المباعة وحساب مخزون المستودع (تسوية نقص، او عكس تقييم صُرف بعضه):
+     * موجب = تكلفة اضافية على البضاعة المباعة من حساب المخزن، وسالب عكسه.
+     */
+    private function postCostOfSalesAdjustment(array $data, int $warehouseId, float $difference, string $sourceType, string $label): void
+    {
+        $accounts = app(InventoryAccounts::class);
+        $currencyId = app(CurrencyExchangeRateService::class)->baseCurrencyId();
+
+        if (! $currencyId) {
+            throw new DomainException(__('Base currency is not configured.'));
+        }
+
+        $source = $data['source'] ?? null;
+        $description = $label.' '.($data['reference_no'] ?? '');
+        $branchId = $source?->branch_id ?? Warehouse::query()->whereKey($warehouseId)->value('branch_id');
+        $line = fn (int $accountId, float $debit, float $credit) => [
+            'account_id' => $accountId,
+            'branch_id' => $branchId,
+            'currency_id' => $currencyId,
+            'exchange_rate' => 1,
+            'debit' => $debit,
+            'credit' => $credit,
+            'description' => $description,
+        ];
+        $journals = app(JournalEntryService::class);
+
+        $journals->post($journals->createDraft([
+            'entry_date' => $data['date'],
+            'reference_no' => $data['reference_no'] ?? null,
+            'source_module' => InventoryAccounts::SOURCE_MODULE,
+            'source_type' => $sourceType,
+            'sourceable_id' => $source?->getKey(),
+            'sourceable_type' => $source ? $source::class : null,
+            'description' => $description,
+        ], [
+            $line($accounts->mapped(InventoryAccounts::COGS_KEY), max($difference, 0), max(-$difference, 0)),
+            $line($accounts->warehouseAccountId($warehouseId), max(-$difference, 0), max($difference, 0)),
+        ]));
+    }
+
+    /**
+     * آخر كلفة للصنف في المخزن (آخر طبقة دخول)، والا متوسط تكلفته.
+     */
+    public function lastCost(StockKey $key, int $warehouseId): float
+    {
+        $last = StockCostLayer::query()
+            ->where($key->column, $key->id)
+            ->where('warehouse_id', $warehouseId)
+            ->where('quantity', '>', 0)
+            ->orderByDesc('id')
+            ->value('unit_cost');
+
+        return round((float) ($last ?? ProductCost::query()->where($key->column, $key->id)->value('average_cost') ?? 0), 6);
+    }
+
+    private function warehouseBalance(StockKey $key, int $warehouseId): float
+    {
+        return round((float) StockBalance::query()->where($key->column, $key->id)->where('warehouse_id', $warehouseId)->sum('quantity'), 4);
     }
 
     /**

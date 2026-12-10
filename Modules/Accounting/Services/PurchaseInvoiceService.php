@@ -4,6 +4,7 @@ namespace Modules\Accounting\Services;
 
 use DomainException;
 use Illuminate\Support\Facades\DB;
+use Modules\Accounting\Entities\GoodsReceipt;
 use Modules\Accounting\Entities\JournalEntry;
 use Modules\Accounting\Entities\PurchaseInvoice;
 use Modules\Accounting\Entities\PurchaseOrder;
@@ -11,6 +12,7 @@ use Modules\Accounting\Entities\PurchaseOrderItem;
 use Modules\Accounting\Entities\PurchaseQuotation;
 use Modules\Accounting\Entities\PurchaseReturn;
 use Modules\Accounting\Entities\Tax;
+use Modules\Accounting\Enums\InventoryDocumentStatus;
 use Modules\Accounting\Enums\JournalEntryStatus;
 use Modules\Accounting\Enums\PurchaseInvoiceStatus;
 use Modules\Accounting\Enums\PurchaseOrderStatus;
@@ -43,6 +45,11 @@ class PurchaseInvoiceService
             }
 
             $items = $this->normalizeItems($itemsInput);
+
+            if ($order) {
+                $this->assertOrderLines($order, $items);
+            }
+
             $data = $this->normalizeData($data, $order, true, $quotation);
             $data['purchase_quotation_id'] = $quotation?->id;
             $data = array_merge($data, $this->calculateTotals($items, $data['invoice_discount'], $data['tax_rate']));
@@ -224,13 +231,16 @@ class PurchaseInvoiceService
 
     public function update(PurchaseInvoice $invoice, array $data): PurchaseInvoice
     {
-        if (! $invoice->canBeEdited()) {
-            throw new DomainException(__('Only draft purchase invoices can be updated.'));
-        }
-
         return DB::transaction(function () use ($invoice, $data) {
+            // الحالة تُفحص بعد قفل الصف: نسخة قديمة من المسودة لا تعدّل فاتورة رُحِّلت.
+            $invoice = $this->lockedDraft($invoice, __('Only draft purchase invoices can be updated.'));
             $order = $this->purchaseOrder($data['purchase_order_id'] ?? $invoice->purchase_order_id);
             $items = $this->normalizeItems($data['items'] ?? []);
+
+            if ($order) {
+                $this->assertOrderLines($order, $items);
+            }
+
             $data = $this->normalizeData($data, $order, false);
             unset($data['reference_no'], $data['created_by'], $data['journal_entry_id']);
 
@@ -245,14 +255,16 @@ class PurchaseInvoiceService
 
     public function delete(PurchaseInvoice $invoice): void
     {
-        if (! $invoice->canBeEdited()) {
-            throw new DomainException(__('Only draft purchase invoices can be deleted.'));
-        }
-
         DB::transaction(function () use ($invoice) {
+            $invoice = $this->lockedDraft($invoice, __('Only draft purchase invoices can be deleted.'));
             $invoice->load(['journalEntry.lines', 'purchaseOrder.purchaseInvoices', 'purchaseQuotation']);
             $purchaseOrder = $invoice->purchaseOrder;
             $quotation = $invoice->purchaseQuotation;
+
+            // قيد مرحّل لا يُحذف ابداً؛ يُلغى بقيد عكسي من الغاء المستند.
+            if ($invoice->journalEntry && $invoice->journalEntry->status !== JournalEntryStatus::DRAFT) {
+                throw new DomainException(__('This document has a posted journal entry; cancel the document instead of deleting it.'));
+            }
 
             if ($invoice->journalEntry) {
                 $invoice->journalEntry->lines()->delete();
@@ -385,6 +397,8 @@ class PurchaseInvoiceService
                     'items' => $unpriced->implode('، '),
                 ]));
             }
+
+            $this->assertPostableAgainstOrder($invoice);
 
             if ($invoice->journalEntry) {
                 app(JournalEntryService::class)->updateDraft(
@@ -577,6 +591,163 @@ class PurchaseInvoiceService
         }
 
         return $query->first();
+    }
+
+    private function lockedDraft(PurchaseInvoice $invoice, string $message): PurchaseInvoice
+    {
+        $locked = PurchaseInvoice::query()->lockForUpdate()->findOrFail($invoice->id);
+
+        if (! $locked->canBeEdited()) {
+            throw new DomainException($message);
+        }
+
+        return $locked;
+    }
+
+    /**
+     * فاتورة طلبية تُرحَّل حين تطابق سطورها الطلبية (assertOrderLines) ولا تقل عن المستلم في سندات
+     * مرحّلة، ولا سند مسودة للطلبية: الفاتورة الوحيدة للطلبية تُقفل «بضاعة لم تصل فواتيرها» بما
+     * استُلم، فمستلم لم يُفوتر، او مسودة تُرحَّل بعدها، يبقى في الحساب بلا فاتورة تُقفله.
+     */
+    private function assertPostableAgainstOrder(PurchaseInvoice $invoice): void
+    {
+        $order = $this->purchaseOrder($invoice->purchase_order_id);
+
+        if (! $order) {
+            return;
+        }
+
+        $invoice->loadMissing('items.pieces');
+        $items = $invoice->items->map(fn ($item) => [
+            'purchase_order_item_id' => $item->purchase_order_item_id,
+            'product_id' => $item->product_id,
+            'category_finish_id' => $item->category_finish_id,
+            'quantity' => (float) $item->quantity,
+            'pieces' => $item->pieces->map(fn ($piece) => [
+                'purchase_order_item_piece_id' => $piece->purchase_order_item_piece_id,
+                'product_id' => $piece->product_id,
+                'piece_count' => (float) $piece->piece_count,
+            ])->all(),
+        ])->all();
+
+        if ($order->isDirectShipment()) {
+            $this->assertOrderLines($order, $items);
+
+            return;
+        }
+
+        $hasDrafts = GoodsReceipt::query()
+            ->where('purchase_order_id', $order->id)
+            ->where('status', InventoryDocumentStatus::DRAFT->value())
+            ->exists();
+
+        if ($hasDrafts) {
+            throw new DomainException(__('This purchase order has draft goods receipts. Post or delete them before posting its invoice.'));
+        }
+
+        $this->assertOrderLines($order, $items, app(GoodsReceiptService::class)->outstandingLines($order, null, true));
+    }
+
+    /**
+     * سطور فاتورة الطلبية تُطابق الطلبية على الخادم (C4): كل سطر بضاعة من سطر في نفس الطلبية وبنفس
+     * صنفه، وقطع سطر الوزن من قطع سطره، والكمية (او عدد القطع) لا تتجاوز المطلوب. الخدمات فقط
+     * تُضاف بلا سطر طلبية. كيلو سطر الوزن يتبع الوزن الفعلي فلا حد له هنا.
+     * $received (outstandingLines المرحّلة): المفوتر لا يقل عما استُلم.
+     *
+     * @param  array<int, array<string, mixed>>  $items
+     * @param  iterable<int, array<string, mixed>>|null  $received
+     */
+    private function assertOrderLines(PurchaseOrder $order, array $items, ?iterable $received = null): void
+    {
+        $order->loadMissing(['items.product', 'items.pieces']);
+        $orderItems = $order->items->keyBy('id');
+        $invoiced = [];
+        $ordered = [];
+        $labels = [];
+
+        foreach ($items as $item) {
+            $orderItemId = (int) ($item['purchase_order_item_id'] ?? 0);
+
+            if (! $orderItemId) {
+                $product = filled($item['product_id'] ?? null) ? Product::query()->find($item['product_id']) : null;
+
+                if ($product?->isService()) {
+                    continue;
+                }
+
+                throw new DomainException(__('Every goods line of an order invoice must come from that order; only services can be added.'));
+            }
+
+            $orderItem = $orderItems->get($orderItemId) ?? throw new DomainException(__('The item does not belong to the purchase order.'));
+            $label = $orderItem->description ?: ($orderItem->product?->name ?? '#'.$orderItem->id);
+
+            if ((int) ($item['product_id'] ?? 0) !== (int) $orderItem->product_id || (int) ($item['category_finish_id'] ?? 0) !== (int) $orderItem->category_finish_id) {
+                throw new DomainException(__(':item does not match its purchase order line.', ['item' => $label]));
+            }
+
+            if ($orderItem->pieces->isNotEmpty()) {
+                $orderPieces = $orderItem->pieces->keyBy('id');
+
+                foreach ($item['pieces'] ?? [] as $piece) {
+                    $count = (float) ($piece['piece_count'] ?? 0);
+
+                    if ($count <= 0) {
+                        continue;
+                    }
+
+                    $orderPiece = $orderPieces->get((int) ($piece['purchase_order_item_piece_id'] ?? 0));
+
+                    if (! $orderPiece || (int) ($piece['product_id'] ?? 0) !== (int) $orderPiece->product_id) {
+                        throw new DomainException(__(':item does not match its purchase order line.', ['item' => $label]));
+                    }
+
+                    $key = 'piece:'.$orderPiece->id;
+                    $invoiced[$key] = round(($invoiced[$key] ?? 0) + $count, 4);
+                    $ordered[$key] = (float) $orderPiece->piece_count;
+                    $labels[$key] = $orderPiece->description ?: $label;
+                }
+
+                continue;
+            }
+
+            if ($orderItem->isWeightPricedLine()) {
+                continue;
+            }
+
+            $key = 'item:'.$orderItem->id;
+            $invoiced[$key] = round(($invoiced[$key] ?? 0) + (float) ($item['quantity'] ?? 0), 4);
+            $ordered[$key] = (float) $orderItem->quantity;
+            $labels[$key] = $label;
+        }
+
+        foreach ($invoiced as $key => $quantity) {
+            if ($quantity > $ordered[$key] + 0.00005) {
+                throw new DomainException(__(':item: invoiced quantity (:quantity) exceeds the ordered quantity (:ordered).', [
+                    'item' => $labels[$key],
+                    'quantity' => $quantity + 0,
+                    'ordered' => $ordered[$key] + 0,
+                ]));
+            }
+        }
+
+        foreach ($received ?? [] as $line) {
+            $orderItem = $orderItems->get((int) $line['purchase_order_item_id']);
+            $isKgLine = $orderItem && $orderItem->pieces->isEmpty() && $orderItem->isWeightPricedLine();
+
+            if ($isKgLine || (float) $line['received'] <= 0) {
+                continue;
+            }
+
+            $quantity = (float) ($invoiced[$line['key']] ?? 0);
+
+            if ($quantity + 0.00005 < (float) $line['received']) {
+                throw new DomainException(__(':item: invoiced quantity (:quantity) is less than the received quantity (:received).', [
+                    'item' => $line['description'],
+                    'quantity' => $quantity + 0,
+                    'received' => (float) $line['received'] + 0,
+                ]));
+            }
+        }
     }
 
     private function assertPurchaseOrderCanBeInvoiced(PurchaseOrder $order): void

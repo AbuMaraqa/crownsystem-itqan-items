@@ -147,6 +147,8 @@ final class PermissionLabels
         'Delivery Note' => 'سندات التسليم',
         'Stock Transfer' => 'التحويلات المخزنية',
         'Stock Adjustment' => 'التسويات والجرد',
+        'Stock Adjustment Cost' => 'تكلفة التسويات والجرد',
+        'Production Order' => 'أوامر الإنتاج',
         'Aluminum Stock Follow-up' => 'متابعة أصناف الألمنيوم',
         'Parts Stock Follow-up' => 'متابعة الأصناف خارج الألمنيوم',
         'Stock Limit' => 'حدود المخزون',

@@ -443,7 +443,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
                     Route::put('/{productionOrder}', 'update')->whereNumber('productionOrder')->name('update')->can('Production Order Update');
                     Route::post('/{productionOrder}/start', 'start')->whereNumber('productionOrder')->name('start')->can('Production Order Start');
                     Route::post('/{productionOrder}/complete', 'complete')->whereNumber('productionOrder')->name('complete')->can('Production Order Complete');
-                    Route::post('/{productionOrder}/reopen', 'reopen')->whereNumber('productionOrder')->name('reopen')->can('Production Order Complete');
+                    Route::post('/{productionOrder}/reopen', 'reopen')->whereNumber('productionOrder')->name('reopen')->can('Production Order Reopen');
                     Route::post('/{productionOrder}/cancel', 'cancel')->whereNumber('productionOrder')->name('cancel')->can('Production Order Cancel');
                     Route::delete('/{productionOrder}', 'destroy')->whereNumber('productionOrder')->name('destroy')->can('Production Order Delete');
                     Route::get('/{productionOrder}/info', 'info')->whereNumber('productionOrder')->name('info')->can('Production Order View List');

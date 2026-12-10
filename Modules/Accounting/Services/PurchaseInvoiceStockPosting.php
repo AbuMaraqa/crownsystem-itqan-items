@@ -55,16 +55,22 @@ class PurchaseInvoiceStockPosting
             ])];
         }
 
-        // ما يُقفَل من «بضاعة لم تصل فواتيرها» = كلفة الاستلام الفعلية (السندات + الاستلام
-        // التلقائي عند الترحيل) ناقص ما أقفلته فواتير مرحّلة سابقة لنفس الطلبية.
-        $clearingBase = round(app(GoodsReceiptService::class)->receivableInventoryValue($order) - $this->clearedByOtherInvoices($invoice, $order), 4);
+        // ما يُقفَل من «بضاعة لم تصل فواتيرها» = كلفة الاستلام الفعلية (السندات المرحّلة + ما
+        // يستلمه سند الفاتورة التلقائي من كمياتها المفوترة) ناقص ما أقفلته فواتير مرحّلة سابقة.
+        $receipts = app(GoodsReceiptService::class);
+        $clearingBase = round(
+            $receipts->receivableInventoryValue($order, $receipts->invoiceLimits($order, $invoice), $invoice->invoice_date?->toDateString())
+            - $this->clearedByOtherInvoices($invoice, $order),
+            4
+        );
 
-        // سند بقيمة صفر (طلبية بلا سعر) على سطر وزن: التسوية تحمّل قيمة الفاتورة على المخزون
-        // مقابل «فروقات اسعار المشتريات»، فلا تذهب الى حساب المشتريات.
-        $invoice->loadMissing('items.pieces');
-        $hasWeightLines = $invoice->items->contains(fn ($item) => filled($item->purchase_order_item_id) && $item->pieces->isNotEmpty());
+        // سند بقيمة صفر (طلبية بلا سعر): فرق السعر كله يعيد تقييم المخزون (InvoiceStockService)
+        // مقابل «فروقات اسعار المشتريات»، فلا تذهب البضاعة الى حساب المشتريات (IAS 2).
+        $invoice->loadMissing(['items.product', 'items.pieces']);
+        $hasStockLines = $invoice->items->contains(fn ($item) => filled($item->purchase_order_item_id)
+            && ($item->pieces->isNotEmpty() || ($item->product && ! $item->product->isService())));
 
-        if ($clearingBase < 0 || ($clearingBase == 0.0 && ! $hasWeightLines)) {
+        if ($clearingBase < 0 || ($clearingBase == 0.0 && ! $hasStockLines)) {
             return null;
         }
 

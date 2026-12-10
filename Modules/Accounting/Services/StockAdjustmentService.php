@@ -15,6 +15,7 @@ use Modules\Accounting\Enums\StockAdjustmentType;
 use Modules\Accounting\Enums\StockMovementType;
 use Modules\Accounting\Services\Concerns\PostsInventoryJournal;
 use Modules\Accounting\Support\GridLine;
+use Modules\Accounting\Support\InventoryPermissions;
 use Modules\Accounting\Support\StockKey;
 use Modules\Core\Services\ReferenceNumberService;
 use Modules\Items\Entities\Product;
@@ -138,7 +139,7 @@ class StockAdjustmentService
                 ];
 
                 if ($quantity > 0) {
-                    $unitCost = (float) $item->unit_cost > 0 ? (float) $item->unit_cost : $this->fallbackCost($item);
+                    $unitCost = (float) $item->unit_cost > 0 ? (float) $item->unit_cost : $this->defaultCost(StockKey::from($item), $adjustment->type, (int) $adjustment->warehouse_id);
 
                     if ($isGroup && $unitCost <= 0) {
                         throw new DomainException(__('Enter the cost per kg of :group.', ['group' => $item->description]));
@@ -219,8 +220,10 @@ class StockAdjustmentService
                 throw new DomainException(__('Only posted documents can be cancelled.'));
             }
 
-            app(StockLedgerService::class)->reverse($adjustment, now()->toDateString());
-            $this->voidInventoryJournal($adjustment, __('Cancellation of').' '.$adjustment->reference_no);
+            // تاريخ واحد لعكس المخزون والقيد: تاريخ المستند ان كان شهره مفتوحاً، والا اليوم.
+            $date = app(JournalEntryService::class)->postableDate($adjustment->adjustment_date->toDateString());
+            app(StockLedgerService::class)->reverse($adjustment, $date);
+            $this->voidInventoryJournal($adjustment, __('Cancellation of').' '.$adjustment->reference_no, $date);
 
             $adjustment->update([
                 'status' => InventoryDocumentStatus::CANCELLED->value(),
@@ -452,15 +455,21 @@ class StockAdjustmentService
         return $items;
     }
 
+    /**
+     * رصيد النظام لسطر الجرد كما كان يوم الجرد، لا لحظة الترحيل.
+     */
+    private function systemQuantity(StockKey $key, int $warehouseId, ?int $locationId, string $date): float
+    {
+        return app(StockLedgerService::class)->onHandAt($key, $warehouseId, $key->isGroup() ? null : $locationId, $date);
+    }
+
     private function captureSystemQuantities(StockAdjustment $adjustment): void
     {
-        $ledger = app(StockLedgerService::class);
+        $date = $adjustment->adjustment_date->toDateString();
 
         foreach ($adjustment->items as $item) {
             $isGroup = $item->isPriceGroupLine();
-            $system = $isGroup
-                ? $ledger->groupOnHand((int) $item->category_finish_id, $adjustment->warehouse_id)
-                : $ledger->onHand($item->product_id, $adjustment->warehouse_id, $item->location_id ?: null);
+            $system = $this->systemQuantity(StockKey::from($item), (int) $adjustment->warehouse_id, $item->location_id ?: null, $date);
             $difference = round((float) $item->counted_quantity - $system, 4);
 
             $item->update([
@@ -474,20 +483,39 @@ class StockAdjustmentService
     }
 
     /**
-     * التكلفة من المشتريات الفعلية فقط؛ لا سعر تكلفة يُكتب في بطاقة الصنف. سطر المجموعة: متوسط
-     * كلفة كيلو المجموعة.
+     * الكلفة المكتوبة في السطر. على زيادة التسوية والجرد لا تُقبل الا لصاحب صلاحية
+     * «Stock Adjustment Cost Update»، والا تُترك فيدخل السطر بكلفته الافتراضية (defaultCost).
+     *
+     * @param  array<string, mixed>  $item
      */
-    private function fallbackCost(StockAdjustmentItem|Product|null $source): float
+    private function typedCost(array $item, StockAdjustmentType $type): float
+    {
+        $unitCost = $this->decimal($item['unit_cost'] ?? 0, 0, 6);
+
+        if ($unitCost < 0) {
+            throw new DomainException(__('Unit cost cannot be negative.'));
+        }
+
+        if ($type !== StockAdjustmentType::OPENING && ! auth()->user()?->can(InventoryPermissions::ADJUSTMENT_COST_PERMISSION)) {
+            return 0.0;
+        }
+
+        return $unitCost;
+    }
+
+    /**
+     * كلفة الزيادة بلا كلفة مكتوبة: في التسوية والجرد آخر كلفة FIFO للصنف في المخزن (IAS 2)، وفي
+     * الرصيد الافتتاحي المتوسط المرجّح كما كان.
+     */
+    private function defaultCost(StockKey $key, StockAdjustmentType $type, int $warehouseId): float
     {
         $ledger = app(StockLedgerService::class);
 
-        if ($source instanceof StockAdjustmentItem) {
-            return $source->isPriceGroupLine()
-                ? $ledger->groupAverageCost((int) $source->category_finish_id)
-                : $this->fallbackCost($source->product);
+        if ($type !== StockAdjustmentType::OPENING) {
+            return $ledger->lastCost($key, $warehouseId);
         }
 
-        return $source ? $ledger->averageCost($source->id) : 0;
+        return $key->isGroup() ? $ledger->groupAverageCost($key->id) : $ledger->averageCost($key->id);
     }
 
     private function normalizeHeader(array $data): array
@@ -524,7 +552,7 @@ class StockAdjustmentService
             $groupId = GridLine::groupId($item);
 
             if ($groupId !== null) {
-                $row = $this->normalizeGroupItem($item, $groupId, $groupLabels[$groupId] ?? null, $type, $header['warehouse_id'], $index);
+                $row = $this->normalizeGroupItem($item, $groupId, $groupLabels[$groupId] ?? null, $type, $header['warehouse_id'], $index, $header['adjustment_date']);
 
                 if ($row === null) {
                     continue;
@@ -565,7 +593,7 @@ class StockAdjustmentService
                     throw new DomainException(__('Counted quantity cannot be negative.'));
                 }
 
-                $system = $ledger->onHand($product->id, $header['warehouse_id'], $locationId);
+                $system = $this->systemQuantity(StockKey::product((int) $product->id), (int) $header['warehouse_id'], $locationId, $header['adjustment_date']);
                 $quantity = round($counted - $system, 4);
             } else {
                 $quantity = $this->decimal($item['quantity'] ?? 0);
@@ -579,12 +607,7 @@ class StockAdjustmentService
                 }
             }
 
-            $unitCost = $this->decimal($item['unit_cost'] ?? 0, 0, 6);
-
-            if ($unitCost < 0) {
-                throw new DomainException(__('Unit cost cannot be negative.'));
-            }
-
+            $unitCost = $this->typedCost($item, $type);
             $colourGroup = $colours[(int) $product->id] ?? null;
 
             if ($colourGroup !== null) {
@@ -592,11 +615,11 @@ class StockAdjustmentService
                 $unitCost = 0.0;
             } else {
                 if ($unitCost == 0) {
-                    $unitCost = $this->fallbackCost($product);
+                    $unitCost = $this->defaultCost(StockKey::product((int) $product->id), $type, (int) $header['warehouse_id']);
                 }
 
-                // المخزون الداخل يُقيَّم بتكلفته (مبدأ التكلفة التاريخية): صنف لم يُشترَ بعد لا متوسط
-                // تكلفة له، فتُكتب تكلفة وحدته في السطر بدل ادخاله بقيمة صفر.
+                // المخزون الداخل يُقيَّم بتكلفته (مبدأ التكلفة التاريخية): صنف لم يُشترَ بعد لا كلفة
+                // له، فتُكتب تكلفة وحدته في السطر بدل ادخاله بقيمة صفر.
                 if ($quantity > 0 && $unitCost == 0) {
                     throw new DomainException(__('Enter the unit cost of :item: it has no purchase cost yet.', ['item' => $product->name]));
                 }
@@ -638,13 +661,12 @@ class StockAdjustmentService
      * @param  array<string, mixed>  $item
      * @return array<string, mixed>|null
      */
-    private function normalizeGroupItem(array $item, int $groupId, ?string $label, StockAdjustmentType $type, int $warehouseId, int $index): ?array
+    private function normalizeGroupItem(array $item, int $groupId, ?string $label, StockAdjustmentType $type, int $warehouseId, int $index, string $date): ?array
     {
         if ($label === null) {
             throw new DomainException(__('The selected price group no longer exists.'));
         }
 
-        $ledger = app(StockLedgerService::class);
         $counted = null;
         $system = null;
 
@@ -659,7 +681,7 @@ class StockAdjustmentService
                 throw new DomainException(__('Counted quantity cannot be negative.'));
             }
 
-            $system = $ledger->groupOnHand($groupId, $warehouseId);
+            $system = $this->systemQuantity(StockKey::group($groupId), $warehouseId, null, $date);
             $quantity = round($counted - $system, 4);
         } else {
             $quantity = $this->decimal($item['quantity'] ?? 0);
@@ -673,14 +695,10 @@ class StockAdjustmentService
             }
         }
 
-        $unitCost = $this->decimal($item['unit_cost'] ?? 0, 0, 6);
-
-        if ($unitCost < 0) {
-            throw new DomainException(__('Unit cost cannot be negative.'));
-        }
+        $unitCost = $this->typedCost($item, $type);
 
         if ($unitCost == 0) {
-            $unitCost = $ledger->groupAverageCost($groupId);
+            $unitCost = $this->defaultCost(StockKey::group($groupId), $type, $warehouseId);
         }
 
         if ($quantity > 0 && $unitCost == 0) {

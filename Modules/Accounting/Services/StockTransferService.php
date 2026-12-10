@@ -193,8 +193,10 @@ class StockTransferService
                 throw new DomainException(__('Only posted documents can be cancelled.'));
             }
 
-            app(StockLedgerService::class)->reverse($transfer, now()->toDateString());
-            $this->voidInventoryJournal($transfer, __('Cancellation of').' '.$transfer->reference_no);
+            // تاريخ واحد لعكس المخزون والقيد: تاريخ المستند ان كان شهره مفتوحاً، والا اليوم.
+            $date = app(JournalEntryService::class)->postableDate($transfer->transfer_date->toDateString());
+            app(StockLedgerService::class)->reverse($transfer, $date);
+            $this->voidInventoryJournal($transfer, __('Cancellation of').' '.$transfer->reference_no, $date);
 
             $transfer->update([
                 'status' => InventoryDocumentStatus::CANCELLED->value(),

@@ -114,6 +114,15 @@ class InventoryAccounts
         }
 
         return DB::transaction(function () use ($warehouse) {
+            // نسخة محمّلة قبل انشاء الحساب في نفس الطلب لا تراه؛ فيُقرأ من القاعدة قبل انشاء حساب ثانٍ.
+            $current = Warehouse::query()->whereKey($warehouse->id)->lockForUpdate()->value('inventory_account_id');
+
+            if ($current && (int) $current !== (int) $warehouse->inventory_account_id) {
+                $warehouse->forceFill(['inventory_account_id' => $current])->syncOriginalAttribute('inventory_account_id');
+
+                return $this->warehouseAccountId($warehouse);
+            }
+
             $parent = $this->inventoryParent();
 
             if (! $parent) {

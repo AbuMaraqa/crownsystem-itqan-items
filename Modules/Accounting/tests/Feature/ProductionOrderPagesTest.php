@@ -42,7 +42,7 @@ class ProductionOrderPagesTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const PERMISSIONS = ['View List', 'View', 'Create', 'Update', 'Delete', 'Start', 'Complete', 'Cancel'];
+    private const PERMISSIONS = ['View List', 'View', 'Create', 'Update', 'Delete', 'Start', 'Complete', 'Reopen', 'Cancel'];
 
     private Warehouse $warehouse;
 

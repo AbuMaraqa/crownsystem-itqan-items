@@ -53,6 +53,8 @@ const { context, refresh, groupKg } = useWarehouseLevels(
 
 const isCount = computed(() => props.form.type === 'count');
 const isOpening = computed(() => props.form.type === 'opening');
+// A typed cost on a surplus (adjustment or count) needs its own permission; without it the surplus enters at the last FIFO cost.
+const canTypeCost = computed(() => isOpening.value || can('Stock Adjustment Cost Update'));
 
 async function refreshLevels(): Promise<void> {
     if (!props.readonly) await refresh();
@@ -365,7 +367,7 @@ const kgInput = [numberInput, 'w-24 text-center'];
                         </td>
                         <td v-if="canSeeCost" class="px-2 py-1 text-center">
                             <input
-                                v-if="!readonly"
+                                v-if="!readonly && canTypeCost"
                                 v-model="row.line.unit_cost"
                                 type="number"
                                 step="any"
@@ -447,7 +449,7 @@ const kgInput = [numberInput, 'w-24 text-center'];
                     <!-- A piece of a price group has no cost of its own: it is on the group's kg. -->
                     <td v-if="canSeeCost && line.group_piece" />
                     <td v-else-if="canSeeCost" class="px-2 py-1">
-                        <input v-if="!readonly" v-model="line.unit_cost" type="number" step="any" min="0" :placeholder="t('Average')" :class="[numberInput, 'w-28 text-center']" dir="ltr" />
+                        <input v-if="!readonly && canTypeCost" v-model="line.unit_cost" type="number" step="any" min="0" :placeholder="isOpening ? t('Average') : t('Last Cost')" :class="[numberInput, 'w-28 text-center']" dir="ltr" />
                         <div v-else class="text-center tabular-nums" dir="ltr">{{ qtyOrDash(line.unit_cost) }}</div>
                     </td>
                     <td class="px-2 text-end">
