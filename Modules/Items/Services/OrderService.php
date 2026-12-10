@@ -4,6 +4,7 @@ namespace Modules\Items\Services;
 
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
+use Modules\Core\Services\ReferenceNumberService;
 use Modules\Items\Entities\Order;
 use Modules\Items\Entities\Product;
 
@@ -121,17 +122,10 @@ class OrderService
     }
 
     /**
-     * رقم الطلب كما في الصفحة القديمة: السنة واليوم والشهر ثم الساعة والدقيقة ثم التسلسل.
+     * رقم الطلب من المولّد الموحّد (نوع store_order في «إعدادات الترقيم»).
      */
     private function nextNumber(): string
     {
-        $now = now();
-        $sequence = Order::withTrashed()->count() + 1;
-
-        do {
-            $number = $now->format('ydm').$now->format('Hi').$sequence++;
-        } while (Order::withTrashed()->where('order_number', $number)->exists());
-
-        return $number;
+        return app(ReferenceNumberService::class)->generate('store_order', now());
     }
 }

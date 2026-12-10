@@ -24,12 +24,12 @@ use Modules\Accounting\Support\Number;
 use Modules\Accounting\Support\PartySelect;
 use Modules\Accounting\Support\SelectOptions;
 use Modules\Accounting\Support\StatusBadge;
-use Modules\Core\Support\UserCellData;
 use Modules\Core\Services\ReferenceNumberService;
 use Modules\Core\Support\AdminFilter;
 use Modules\Core\Support\AdminTable;
-use Modules\GeoLocation\Support\GeoFilters;
 use Modules\Core\Support\RecordInfo;
+use Modules\Core\Support\UserCellData;
+use Modules\GeoLocation\Support\GeoFilters;
 use Spatie\QueryBuilder\AllowedFilter;
 
 /**
@@ -52,7 +52,8 @@ abstract class VoucherController extends Controller
     abstract protected function routes(): string;
 
     /** تسلسل الرقم المرجعي وبادئته: ['payment_voucher', 'PMT']. */
-    abstract protected function sequence(): array;
+    /** نوع المستند في سجل الترقيم (DocumentTypes). */
+    abstract protected function sequence(): string;
 
     abstract protected function service(): PaymentVoucherService|ReceiptVoucherService;
 
@@ -103,6 +104,7 @@ abstract class VoucherController extends Controller
                     'status' => StatusBadge::of($voucher->status),
                     'cheque_number' => $voucher->cheque_number,
                     'notes' => $voucher->notes,
+                    'manual_no' => $voucher->manual_no,
                     'editable' => ! $voucher->trashed() && $voucher->canBeEdited(),
                     'deleted' => $voucher->trashed(),
                 ]),
@@ -112,13 +114,12 @@ abstract class VoucherController extends Controller
 
     public function add(): Response
     {
-        [$code, $prefix] = $this->sequence();
         $currencyId = $this->rates->baseCurrencyId();
         $today = now()->toDateString();
 
         return Inertia::render($this->page().'/Add', [
             'voucher' => [
-                'reference_no' => app(ReferenceNumberService::class)->preview($code, now(), ['prefix' => $prefix]),
+                'reference_no' => app(ReferenceNumberService::class)->preview($this->sequence(), now()),
                 'client_id' => null,
                 'branch_id' => null,
                 'account_id' => null,
@@ -131,6 +132,7 @@ abstract class VoucherController extends Controller
                 'cheque_bank_name' => null,
                 'cheque_date' => null,
                 'notes' => null,
+                'manual_no' => null,
             ],
             ...$this->formOptions(),
         ]);
@@ -171,6 +173,7 @@ abstract class VoucherController extends Controller
                 'cheque_bank_name' => $model->cheque_bank_name,
                 'cheque_date' => $model->cheque_date?->toDateString(),
                 'notes' => $model->notes,
+                'manual_no' => $model->manual_no,
             ],
             'record' => [
                 'status' => StatusBadge::of($model->status),

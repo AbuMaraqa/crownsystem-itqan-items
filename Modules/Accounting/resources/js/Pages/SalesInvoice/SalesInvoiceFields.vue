@@ -168,6 +168,7 @@ async function chooseOrder(id: string | number | null | undefined): Promise<void
                 </div>
                 <TextInput :model-value="referenceNo" :label="t('Reference No')" dir="ltr" disabled />
                 <TextInput :model-value="statusLabel" :label="t('Status')" disabled />
+                <TextInput v-model="form.manual_no" :label="t('Manual No')" dir="ltr" :maxlength="100" :disabled="readonly" :error="form.errors.manual_no" />
 
                 <div v-if="choosesOrder && !readonly" class="sm:col-span-2">
                     <RemoteSelect

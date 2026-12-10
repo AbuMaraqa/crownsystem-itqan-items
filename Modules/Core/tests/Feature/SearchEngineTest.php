@@ -162,9 +162,9 @@ class SearchEngineTest extends TestCase
         $this->assertContains(\Modules\Accounting\Entities\SalesInvoice::class, SearchIndex::models());
 
         $invoices = $settings[(new \Modules\Accounting\Entities\SalesInvoice)->searchableAs()];
-        $this->assertSame(['reference_no', 'notes'], $invoices['searchableAttributes']);
+        $this->assertSame(['reference_no', 'manual_no', 'notes'], $invoices['searchableAttributes']);
         $this->assertContains('__soft_deleted', $invoices['filterableAttributes']);
-        $this->assertSame(['reference_no'], $invoices['typoTolerance']['disableOnAttributes']);
+        $this->assertSame(['reference_no', 'manual_no'], $invoices['typoTolerance']['disableOnAttributes']);
 
         $products = $settings[(new Product)->searchableAs()];
         $this->assertSame(['codes', 'names', 'document'], $products['searchableAttributes']);

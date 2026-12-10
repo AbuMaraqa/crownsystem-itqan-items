@@ -553,5 +553,19 @@
     "Good evening, :name": "مساء الخير، :name",
     "Everything you need today, in one place.": "كل ما تحتاج إليه اليوم في مكان واحد.",
     "Open the calendar": "فتح التقويم",
-    "Deliveries, due dates, cheques and production, by day.": "التسليمات والاستحقاقات والشيكات والإنتاج، يومًا بيوم."
+    "Deliveries, due dates, cheques and production, by day.": "التسليمات والاستحقاقات والشيكات والإنتاج، يومًا بيوم.",
+    "Numbering Settings": "إعدادات الترقيم",
+    "Every year": "كل سنة",
+    "Every month": "كل شهر",
+    "Never restart": "دون إعادة",
+    "Number of digits": "عدد الخانات",
+    "Restart numbering": "إعادة الترقيم",
+    "Counter per branch": "عدّاد لكل فرع",
+    "Example": "مثال",
+    "Changes apply to new documents only; documents already saved keep their numbers.": "تسري التغييرات على المستندات الجديدة فقط، وتحتفظ المستندات المحفوظة بأرقامها.",
+    "This prefix is used by another document type.": "هذه البادئة مستخدمة لنوع مستند آخر.",
+    "The prefix may contain only English letters and digits.": "يجب أن تتكوّن البادئة من حروف إنجليزية وأرقام فقط.",
+    "Document Numbering Management": "إدارة ترقيم المستندات",
+    "Document Numbering View List": "عرض إعدادات الترقيم",
+    "Document Numbering Update": "تعديل إعدادات الترقيم"
 }

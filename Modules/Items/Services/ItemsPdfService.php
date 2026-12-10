@@ -20,10 +20,10 @@ class ItemsPdfService extends PdfService
         return $this->downloadPdf(
             'items::pdf.barcode-labels',
             $data,
-            'barcode-labels-' . $product->slug,
+            'barcode-labels-'.$product->slug,
             [
                 'orientation' => 'Landscape',
-                'format' => [216, 76]
+                'format' => [216, 76],
             ]
         );
     }
@@ -38,7 +38,7 @@ class ItemsPdfService extends PdfService
         return $this->downloadPdf(
             'items::pdf.product-catalog',
             $data,
-            'product-' . $product->slug
+            'product-'.$product->slug
         );
     }
 
@@ -50,13 +50,13 @@ class ItemsPdfService extends PdfService
         $data = [
             'products' => $products,
             'generated_at' => now()->format('Y-m-d H:i:s'),
-            'total_products' => $products->count()
+            'total_products' => $products->count(),
         ];
 
         return $this->downloadPdf(
             'items::pdf.products-report',
             $data,
-            'products-report-' . now()->format('Y-m-d')
+            'products-report-'.now()->format('Y-m-d')
         );
     }
 
@@ -68,18 +68,18 @@ class ItemsPdfService extends PdfService
         $barcodes = [];
 
         // Main product barcode
-        $quantity = $quantities['quantity_' . $product->id] ?? 1;
+        $quantity = $quantities['quantity_'.$product->id] ?? 1;
         $barcodes[] = $this->createBarcodeItem($product, $quantity);
 
         // Variations barcodes
         foreach ($product->variations as $variation) {
-            $quantity = $quantities['quantity_' . $variation->id] ?? 1;
+            $quantity = $quantities['quantity_'.$variation->id] ?? 1;
             $barcodes[] = $this->createBarcodeItem($variation, $quantity);
         }
 
         return [
             'barcodes' => $barcodes,
-            'generated_at' => now()->format('Y-m-d H:i:s')
+            'generated_at' => now()->format('Y-m-d H:i:s'),
         ];
     }
 
@@ -91,14 +91,14 @@ class ItemsPdfService extends PdfService
         $qrData = json_encode([
             'sku' => $product->sku,
             'name' => $product->name,
-            'price' => $product->base_price
+            'price' => $product->base_price,
         ]);
 
         return [
             'product' => $product,
             'quantity' => $quantity,
-            'barcode_html' => $this->generateBarcode($product->sku),
-            'qr_code_html' => $this->generateQrCode($qrData, 4)
+            'barcode_html' => $this->generateBarcode($product->label_code),
+            'qr_code_html' => $this->generateQrCode($qrData, 4),
         ];
     }
 
@@ -112,9 +112,9 @@ class ItemsPdfService extends PdfService
             'categories' => $product->categories,
             'variations' => $product->variations,
             'image' => $product->getImageAttribute(),
-            'barcode_html' => $this->generateBarcode($product->sku),
+            'barcode_html' => $this->generateBarcode($product->label_code),
             'qr_code_html' => $this->generateQrCode($product->sku),
-            'generated_at' => now()->format('Y-m-d H:i:s')
+            'generated_at' => now()->format('Y-m-d H:i:s'),
         ];
     }
 }

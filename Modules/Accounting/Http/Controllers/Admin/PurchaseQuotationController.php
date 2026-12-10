@@ -28,8 +28,8 @@ use Modules\Accounting\Support\StatusBadge;
 use Modules\Core\Services\ReferenceNumberService;
 use Modules\Core\Support\AdminFilter;
 use Modules\Core\Support\AdminTable;
-use Modules\Core\Support\UserCellData;
 use Modules\Core\Support\RecordInfo;
+use Modules\Core\Support\UserCellData;
 use Spatie\QueryBuilder\AllowedFilter;
 
 /**
@@ -120,7 +120,7 @@ class PurchaseQuotationController extends Controller
                 'items' => $order ? $this->service->orderGridLines($order) : [],
             ],
             'order' => $order ? $this->orderSummary($order) : null,
-            'referenceNo' => app(ReferenceNumberService::class)->preview('purchase_quotation', now(), ['prefix' => 'PQUO']),
+            'referenceNo' => app(ReferenceNumberService::class)->preview('purchase_quotation', now()),
             'statusLabel' => PurchaseQuotationStatus::DRAFT->getLabel(),
             ...$this->documentOptions(),
         ]);

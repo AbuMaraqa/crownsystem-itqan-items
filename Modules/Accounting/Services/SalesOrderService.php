@@ -7,7 +7,6 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Entities\SalesOrder;
 use Modules\Accounting\Entities\SalesOrderType;
-use Modules\Accounting\Entities\SalesOrderItem;
 use Modules\Accounting\Entities\SalesQuotation;
 use Modules\Accounting\Entities\Tax;
 use Modules\Accounting\Enums\SalesOrderFulfillmentType;
@@ -52,9 +51,7 @@ class SalesOrderService
             $data = array_merge($data, $this->calculateTotals($items, $data['order_discount'], $data['tax_rate']));
             $data['reference_no'] = app(ReferenceNumberService::class)->generate(
                 'sales_order',
-                $data['order_date'],
-                ['prefix' => 'SORD']
-            );
+                $data['order_date'], ['branch_id' => $data['branch_id'] ?? null]);
             $data['status'] = SalesOrderStatus::DRAFT->value();
             $data['created_by'] = $data['created_by'] ?? auth()->id();
 

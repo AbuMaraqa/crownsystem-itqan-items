@@ -9,6 +9,8 @@ import { route } from '@/lib/route';
 
 import { noAttachmentChanges, submitWithAttachments } from '../parts/attachments/attachments';
 import type { Option } from '../parts/types';
+import { useReferencePreview } from '../parts/useReferencePreview';
+
 import SalesOrderFields from './SalesOrderFields.vue';
 import type { SalesOrderForm, SalesOrderOptions, SalesOrderValues } from './types';
 
@@ -19,13 +21,14 @@ const props = defineProps<
 >();
 
 const form = useForm<SalesOrderForm>({ ...props.order, ...noAttachmentChanges() });
+const previewNo = useReferencePreview('sales_order', props.referenceNo, () => form.order_date, () => form.branch_id);
 </script>
 
 <template>
     <PageHeader :title="t('Add Sales Order')" :parents="[{ title: t('Sales Orders'), href: route('accounting.sales-orders.index') }]" />
 
     <form @submit.prevent="submitWithAttachments(form, 'post', route('accounting.sales-orders.store'))">
-        <SalesOrderFields :form="form" :options="props" :reference-no="referenceNo" :status-label="statusLabel" :client="client" :quotation="quotation" chooses-quotation />
+        <SalesOrderFields :form="form" :options="props" :reference-no="previewNo" :status-label="statusLabel" :client="client" :quotation="quotation" chooses-quotation />
         <FormActions :processing="form.processing" :cancel-href="route('accounting.sales-orders.index')" :submit-label="t('Save')" />
     </form>
 </template>

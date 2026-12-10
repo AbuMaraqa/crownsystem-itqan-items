@@ -51,7 +51,7 @@ class PurchaseReturnService
             $items = $this->normalizeItems($invoice, $itemsInput === [] ? $this->defaultItems($invoice) : $itemsInput, null);
 
             $header = array_merge($header, $this->calculateTotals($invoice, $items));
-            $header['reference_no'] = app(ReferenceNumberService::class)->generate('purchase_return', $header['return_date'], ['prefix' => 'PRET']);
+            $header['reference_no'] = app(ReferenceNumberService::class)->generate('purchase_return', $header['return_date'], ['branch_id' => $header['branch_id'] ?? null]);
             $header['status'] = PurchaseReturnStatus::DRAFT->value();
             $header['created_by'] = $data['created_by'] ?? auth()->id();
 

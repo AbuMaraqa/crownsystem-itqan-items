@@ -146,14 +146,22 @@ class ItemTreeController extends Controller
 
     public function storeItem(ProductRequest $request, ProductService $products): RedirectResponse
     {
-        return $this->itemSaved($products->create($request->forService(), app()->getLocale(), $request->user()->id));
+        try {
+            return $this->itemSaved($products->create($request->forService(), app()->getLocale(), $request->user()->id));
+        } catch (DomainException $exception) {
+            return back()->with('error', $exception->getMessage());
+        }
     }
 
     public function updateItem(ProductRequest $request, ProductService $products, int $product): RedirectResponse
     {
         $model = Product::query()->whereNull('parent_id')->findOrFail($product);
 
-        return $this->itemSaved($products->update($model, $request->forService(), app()->getLocale(), $request->user()->id));
+        try {
+            return $this->itemSaved($products->update($model, $request->forService(), app()->getLocale(), $request->user()->id));
+        } catch (DomainException $exception) {
+            return back()->with('error', $exception->getMessage());
+        }
     }
 
     /* ---------- بطاقة الفئة ---------- */
@@ -173,7 +181,11 @@ class ItemTreeController extends Controller
 
     public function storeCategory(ItemTreeCategoryRequest $request): RedirectResponse
     {
-        $category = $this->treeService->saveCategory(null, $request->validated('name'), $request->integer('parent_id') ?: null);
+        try {
+            $category = $this->treeService->saveCategory(null, $request->validated('name'), $request->integer('parent_id') ?: null);
+        } catch (DomainException $exception) {
+            return back()->with('error', $exception->getMessage());
+        }
 
         return $this->categorySaved($category);
     }

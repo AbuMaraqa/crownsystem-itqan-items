@@ -10,6 +10,8 @@ import { route } from '@/lib/route';
 
 import { noAttachmentChanges, submitWithAttachments } from '../parts/attachments/attachments';
 import type { Option } from '../parts/types';
+import { useReferencePreview } from '../parts/useReferencePreview';
+
 import PurchaseOrderFields from './PurchaseOrderFields.vue';
 import type { PurchaseOrderForm, PurchaseOrderOptions, PurchaseOrderValues } from './types';
 
@@ -27,6 +29,7 @@ const props = defineProps<
 >();
 
 const form = useForm<PurchaseOrderForm>({ ...props.order, ...noAttachmentChanges() });
+const previewNo = useReferencePreview('purchase_order', props.referenceNo, () => form.order_date, () => form.branch_id);
 </script>
 
 <template>
@@ -34,7 +37,7 @@ const form = useForm<PurchaseOrderForm>({ ...props.order, ...noAttachmentChanges
         <template #actions>
             <span class="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-sm">
                 <span class="text-muted">{{ t('Reference No') }}</span>
-                <bdi class="font-semibold">{{ referenceNo }}</bdi>
+                <bdi class="font-semibold">{{ previewNo }}</bdi>
             </span>
             <span class="rounded-lg bg-gray-100 px-3 py-1.5 text-xs font-semibold text-gray-700 dark:bg-white/10 dark:text-gray-200">{{ statusLabel }}</span>
         </template>

@@ -7,18 +7,16 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Entities\GoodsReceipt;
 use Modules\Accounting\Entities\PurchaseOrder;
-use Modules\Accounting\Entities\PurchaseOrderItem;
 use Modules\Accounting\Entities\PurchaseQuotation;
 use Modules\Accounting\Enums\InventoryDocumentStatus;
 use Modules\Accounting\Enums\PurchaseOrderDeliveryType;
 use Modules\Accounting\Enums\PurchaseOrderStatus;
+use Modules\Accounting\Support\GridLine;
 use Modules\Accounting\Support\ItemsGrid;
 use Modules\Accounting\Support\ItemsGridState;
 use Modules\Accounting\Support\PurchaseOrderConsumption;
-use Modules\Accounting\Support\GridLine;
 use Modules\Accounting\Support\WeightPieces;
 use Modules\Core\Services\ReferenceNumberService;
-use Modules\Items\Entities\Product;
 use Modules\Items\Support\CategorySearch;
 
 /**
@@ -35,9 +33,7 @@ class PurchaseOrderService
             $data = $this->normalizeData($data, $items);
             $data['reference_no'] = app(ReferenceNumberService::class)->generate(
                 'purchase_order',
-                $data['order_date'],
-                ['prefix' => 'PORD']
-            );
+                $data['order_date'], ['branch_id' => $data['branch_id'] ?? null]);
             $data['status'] = PurchaseOrderStatus::DRAFT->value();
             $data['created_by'] = $data['created_by'] ?? auth()->id();
 

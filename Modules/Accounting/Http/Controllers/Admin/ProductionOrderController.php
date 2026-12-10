@@ -132,7 +132,7 @@ class ProductionOrderController extends Controller
         return Inertia::render('Accounting/ProductionOrder/Add', [
             'order' => $order,
             'context' => $context,
-            'referenceNo' => app(ReferenceNumberService::class)->preview('production_order', now(), ['prefix' => 'PROD']),
+            'referenceNo' => app(ReferenceNumberService::class)->preview('production_order', now()),
             'statusLabel' => ProductionOrderStatus::DRAFT->getLabel(),
             ...$this->formOptions(),
         ]);

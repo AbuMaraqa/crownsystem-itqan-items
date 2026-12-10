@@ -24,6 +24,7 @@ use Modules\Accounting\Http\Controllers\Admin\PaymentVoucherController;
 use Modules\Accounting\Http\Controllers\Admin\PeriodClosingVoucherController;
 use Modules\Accounting\Http\Controllers\Admin\ReappraisalElementController;
 use Modules\Accounting\Http\Controllers\Admin\ReceiptVoucherController;
+use Modules\Accounting\Http\Controllers\Admin\ReferenceNumberController;
 use Modules\Accounting\Http\Controllers\Admin\SupplierController;
 use Modules\Accounting\Http\Controllers\Admin\TaxController;
 use Modules\Accounting\Http\Controllers\Admin\WarehouseController;
@@ -40,6 +41,7 @@ use Modules\Accounting\Http\Controllers\Admin\ItemsGridController;
 use Modules\Accounting\Http\Controllers\Admin\SalesQuotationController;
 use Modules\Accounting\Http\Middleware\AuthorizeItemsGrid;
 use Modules\Accounting\Support\ItemsGridDocuments;
+use Modules\Core\Support\DocumentTypes;
 
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::group([
@@ -50,6 +52,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::prefix('admin/accounting')
             ->as('accounting.')
             ->group(function () {
+                // معاينة رقم المستند في نماذج الاضافة؛ صلاحية انشاء النوع نفسه تُفحص في المتحكم.
+                Route::get('/reference-numbers/preview', [ReferenceNumberController::class, 'preview'])
+                    ->name('reference-numbers.preview')
+                    ->middleware(AuthorizeAnyPermission::class.':'.implode(',', DocumentTypes::createPermissions()));
+
                 // صفحات Inertia (لوحة malbo).
                 Route::prefix('accounts')->as('accounts.')->controller(AccountController::class)->group(function () {
                     Route::get('/', 'index')->name('index')->can('Account View List');

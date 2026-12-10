@@ -54,7 +54,9 @@ class AccountingPdfService extends PdfService
 
     public function purchaseInvoice(PurchaseInvoice $invoice)
     {
-        return $this->tradeDocument($invoice, __('Purchase Invoice'), __('Supplier'), __('Invoice Date'), 'invoice_date', $invoice->purchaseOrder?->reference_no, __('Purchase Order'));
+        return $this->tradeDocument($invoice, __('Purchase Invoice'), __('Supplier'), __('Invoice Date'), 'invoice_date', $invoice->purchaseOrder?->reference_no, __('Purchase Order'), extraMeta: [
+            filled($invoice->manual_no) ? [__('Manual No'), $invoice->manual_no] : null,
+        ]);
     }
 
     public function salesReturn(SalesReturn $return)

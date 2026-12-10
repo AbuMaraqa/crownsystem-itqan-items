@@ -48,7 +48,7 @@ class PurchaseQuotationService
                 'purchase_order_id' => $order->id,
                 'client_id' => $order->client_id,
                 'branch_id' => $order->branch_id,
-                'reference_no' => app(ReferenceNumberService::class)->generate('purchase_quotation', $header['quotation_date'], ['prefix' => 'PQUO']),
+                'reference_no' => app(ReferenceNumberService::class)->generate('purchase_quotation', $header['quotation_date'], ['branch_id' => $header['branch_id'] ?? null]),
                 'status' => PurchaseQuotationStatus::DRAFT->value,
                 'created_by' => auth()->id(),
             ]));

@@ -6,6 +6,7 @@
     $meta = array_values(array_filter([
         [__('Date'), $voucher->voucher_date?->format('d/m/Y')],
         [__('Reference No'), $voucher->reference_no],
+        filled($voucher->manual_no) ? [__('Manual No'), $voucher->manual_no] : null,
         [__('Account'), $voucher->account?->name],
         [__('Payment Method'), $voucher->payment_method?->getLabel()],
         [__('Status'), $voucher->status?->getLabel()],

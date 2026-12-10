@@ -24,9 +24,7 @@ class PaymentVoucherService
             $data = $this->normalizeData($data);
             $data['reference_no'] = app(ReferenceNumberService::class)->generate(
                 'payment_voucher',
-                $data['voucher_date'],
-                ['prefix' => 'PMT']
-            );
+                $data['voucher_date'], ['branch_id' => $data['branch_id'] ?? null]);
             $data['status'] = PaymentVoucherStatus::DRAFT->value();
             $data['created_by'] = $data['created_by'] ?? auth()->id();
 
@@ -217,6 +215,7 @@ class PaymentVoucherService
             'cheque_bank_name' => $paymentMethod === AccountingPaymentMethod::CHEQUE ? ($data['cheque_bank_name'] ?? null) : null,
             'cheque_date' => $paymentMethod === AccountingPaymentMethod::CHEQUE ? ($data['cheque_date'] ?? null) : null,
             'notes' => $data['notes'] ?? null,
+            'manual_no' => filled($data['manual_no'] ?? null) ? trim((string) $data['manual_no']) : null,
         ];
     }
 

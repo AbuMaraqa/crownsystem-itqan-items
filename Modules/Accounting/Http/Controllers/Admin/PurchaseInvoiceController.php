@@ -29,8 +29,8 @@ use Modules\Accounting\Support\StatusBadge;
 use Modules\Core\Services\ReferenceNumberService;
 use Modules\Core\Support\AdminFilter;
 use Modules\Core\Support\AdminTable;
-use Modules\Core\Support\UserCellData;
 use Modules\Core\Support\RecordInfo;
+use Modules\Core\Support\UserCellData;
 use Spatie\QueryBuilder\AllowedFilter;
 
 /**
@@ -107,6 +107,7 @@ class PurchaseInvoiceController extends Controller
                     'journal_entry' => $invoice->journalEntry?->entry_number,
                     'status' => StatusBadge::of($invoice->status),
                     'notes' => $invoice->notes,
+                    'manual_no' => $invoice->manual_no,
                     'deleted' => $invoice->trashed(),
                     'editable' => ! $invoice->trashed() && $invoice->canBeEdited(),
                 ]),
@@ -135,9 +136,10 @@ class PurchaseInvoiceController extends Controller
                 'tax_id' => null,
                 'invoice_discount' => '0',
                 'notes' => null,
+                'manual_no' => null,
                 'items' => [],
             ],
-            'referenceNo' => app(ReferenceNumberService::class)->preview('purchase_invoice', now(), ['prefix' => 'PINV']),
+            'referenceNo' => app(ReferenceNumberService::class)->preview('purchase_invoice', now()),
             'statusLabel' => PurchaseInvoiceStatus::DRAFT->getLabel(),
             ...$this->documentOptions(),
         ]);
@@ -202,6 +204,7 @@ class PurchaseInvoiceController extends Controller
                 'tax_id' => $invoice->tax_id,
                 'invoice_discount' => Number::money($invoice->invoice_discount),
                 'notes' => $invoice->notes,
+                'manual_no' => $invoice->manual_no,
                 // كمية سطر الوزن كيلوغرامات: السطر القديم بلا قطع يُعرض بها وزناً فعلياً.
                 'items' => ItemsGridState::rows($invoice->items, ['purchase_order_item_id'], ['purchase_order_item_piece_id'], quantityIsWeight: true),
             ],

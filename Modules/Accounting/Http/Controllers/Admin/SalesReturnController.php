@@ -26,8 +26,8 @@ use Modules\Accounting\Support\StatusBadge;
 use Modules\Core\Services\ReferenceNumberService;
 use Modules\Core\Support\AdminFilter;
 use Modules\Core\Support\AdminTable;
-use Modules\Core\Support\UserCellData;
 use Modules\Core\Support\RecordInfo;
+use Modules\Core\Support\UserCellData;
 use Spatie\QueryBuilder\AllowedFilter;
 
 /**
@@ -99,7 +99,7 @@ class SalesReturnController extends Controller
                 'return_date' => now()->toDateString(),
                 'notes' => null,
             ],
-            'referenceNo' => app(ReferenceNumberService::class)->preview('sales_return', now(), ['prefix' => 'SRET']),
+            'referenceNo' => app(ReferenceNumberService::class)->preview('sales_return', now()),
             'statusLabel' => SalesReturnStatus::DRAFT->getLabel(),
             'warehouseOptions' => $this->documentOptions()['warehouseOptions'],
         ]);

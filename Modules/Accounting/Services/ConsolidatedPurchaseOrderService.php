@@ -23,9 +23,7 @@ class ConsolidatedPurchaseOrderService
             $data = array_merge($data, $this->calculateTotals($items, $data['order_discount'], $data['tax_rate']));
             $data['reference_no'] = app(ReferenceNumberService::class)->generate(
                 'consolidated_purchase_order',
-                $data['order_date'],
-                ['prefix' => 'CPORD']
-            );
+                $data['order_date'], ['branch_id' => $data['branch_id'] ?? null]);
             $data['status'] = ConsolidatedPurchaseOrderStatus::UNCONFIRMED->value();
             $data['created_by'] = $data['created_by'] ?? auth()->id();
 

@@ -337,6 +337,25 @@ class PartiesAndVouchersPagesTest extends TestCase
         $this->assertNotNull($voucher->fresh());
     }
 
+    public function test_a_voucher_keeps_its_manual_number_and_is_found_by_it(): void
+    {
+        $this->post(route('accounting.receipt-vouchers.store'), $this->voucherPayload($this->customer->id, ['manual_no' => 'BOOK-4471']))
+            ->assertSessionHasNoErrors();
+        $this->post(route('accounting.receipt-vouchers.store'), $this->voucherPayload($this->customer->id))->assertSessionHasNoErrors();
+
+        $voucher = ReceiptVoucher::query()->where('manual_no', 'BOOK-4471')->sole();
+        // رقم المستند الآلي من الترقيم الموحّد: البادئة-السنة-التسلسل.
+        $this->assertMatchesRegularExpression('/^RCT-\d{4}-\d{5}$/', $voucher->reference_no);
+
+        $this->get(route('accounting.receipt-vouchers.index', ['filter' => ['search' => 'BOOK-4471']]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->has('table.data', 1)->where('table.data.0.manual_no', 'BOOK-4471'));
+
+        $this->get(route('accounting.receipt-vouchers.edit', $voucher->id))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('voucher.manual_no', 'BOOK-4471'));
+    }
+
     public function test_a_cheque_voucher_needs_its_cheque_fields(): void
     {
         $this->post(route('accounting.receipt-vouchers.store'), $this->voucherPayload($this->customer->id, [

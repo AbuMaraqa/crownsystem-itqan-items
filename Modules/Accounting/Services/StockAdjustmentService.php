@@ -42,7 +42,7 @@ class StockAdjustmentService
         return DB::transaction(function () use ($data) {
             $header = $this->normalizeHeader($data);
             $items = $this->normalizeItems($data['items'] ?? [], $header);
-            $header['reference_no'] = app(ReferenceNumberService::class)->generate('stock_adjustment', $header['adjustment_date'], ['prefix' => 'ADJ']);
+            $header['reference_no'] = app(ReferenceNumberService::class)->generate('stock_adjustment', $header['adjustment_date']);
             $header['status'] = InventoryDocumentStatus::DRAFT->value();
             $header['created_by'] = $data['created_by'] ?? auth()->id();
 

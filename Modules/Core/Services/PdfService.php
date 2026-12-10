@@ -2,10 +2,6 @@
 
 namespace Modules\Core\Services;
 
-use Dompdf\Dompdf;
-use Dompdf\Options;
-use Illuminate\Http\Response;
-use Illuminate\Support\Facades\Config;
 use Milon\Barcode\DNS1D;
 use Milon\Barcode\DNS2D;
 use PDF;
@@ -13,58 +9,61 @@ use PDF;
 class PdfService
 {
     protected DNS1D $barcode;
+
     protected DNS2D $qrCode;
 
     public function __construct()
     {
-        $this->barcode = new DNS1D();
-        $this->qrCode = new DNS2D();
+        $this->barcode = new DNS1D;
+        $this->qrCode = new DNS2D;
     }
 
+    /**
+     * الباركود بـ HTML. الرمز هو ما يُطبع فعلاً (باركود الصنف او رقمه: Product::label_code)؛
+     * بلا رمز صالح لا يُطبع شيء، ولا يُخترع رقم عشوائي.
+     */
     public function generateBarcode(?string $code, string $type = 'C128', int $width = 4, int $height = 50): string
     {
-        if (empty($code) || !is_string($code)) {
-            $code = $this->generateDefaultBarcode();
-        }
-
         $code = $this->sanitizeBarcode($code);
+
+        if ($code === '') {
+            return '';
+        }
 
         try {
             return $this->barcode->getBarcodeHTML($code, $type, $width, $height);
         } catch (\Exception $e) {
-            return $this->barcode->getBarcodeHTML($this->generateDefaultBarcode(), $type, $width, $height);
+            return '';
         }
     }
 
     public function generateBarcodeSvg(?string $code, string $type = 'C128', int $width = 2, int $height = 50): string
     {
-        if (empty($code) || !is_string($code)) {
-            $code = $this->generateDefaultBarcode();
-        }
-
         $code = $this->sanitizeBarcode($code);
+
+        if ($code === '') {
+            return '';
+        }
 
         try {
             return $this->barcode->getBarcodeSVG($code, $type, $width, $height);
         } catch (\Exception $e) {
-            return $this->barcode->getBarcodeSVG($this->generateDefaultBarcode(), $type, $width, $height);
+            return '';
         }
     }
 
     public function generateBarcodePng(?string $code, string $type = 'C128', int $width = 2, int $height = 50): string
     {
-        if (empty($code) || !is_string($code)) {
-            $code = $this->generateDefaultBarcode();
-        }
-
         $code = $this->sanitizeBarcode($code);
 
+        if ($code === '') {
+            return '';
+        }
+
         try {
-            $barcodeData = $this->barcode->getBarcodePNG($code, $type, $width, $height);
-            return 'data:image/png;base64,' . base64_encode($barcodeData);
+            return 'data:image/png;base64,'.base64_encode($this->barcode->getBarcodePNG($code, $type, $width, $height));
         } catch (\Exception $e) {
-            $barcodeData = $this->barcode->getBarcodePNG($this->generateDefaultBarcode(), $type, $width, $height);
-            return 'data:image/png;base64,' . base64_encode($barcodeData);
+            return '';
         }
     }
 
@@ -73,31 +72,22 @@ class PdfService
         // استخدام SVG أولاً لأنه يعطي جودة أفضل
         $svg = $this->generateBarcodeSvg($code, $type, $width, $height);
 
-        if (!empty($svg)) {
-            return '<div style="display: inline-block;">' . $svg . '</div>';
+        if (! empty($svg)) {
+            return '<div style="display: inline-block;">'.$svg.'</div>';
         }
 
         // إذا فشل SVG، استخدم PNG
         $png = $this->generateBarcodePng($code, $type, $width, $height);
-        return '<img src="' . $png . '" style="height: ' . $height . 'px;" />';
+
+        return $png === '' ? '' : '<img src="'.$png.'" style="height: '.$height.'px;" />';
     }
 
-    private function sanitizeBarcode(string $code): string
+    /**
+     * يبقي ما يقبله Code128 من الرمز (حروف لاتينية وارقام وشرطة). قد يعود فارغاً.
+     */
+    private function sanitizeBarcode(?string $code): string
     {
-        // إزالة المسافات والأحرف غير المرغوب فيها
-        $code = preg_replace('/[^A-Za-z0-9\-]/', '', $code);
-
-        // التأكد من وجود محتوى
-        if (empty($code)) {
-            return $this->generateDefaultBarcode();
-        }
-
-        return $code;
-    }
-
-    private function generateDefaultBarcode(): string
-    {
-        return 'SKU' . str_pad(mt_rand(1, 99999999), 8, '0', STR_PAD_LEFT);
+        return (string) preg_replace('/[^A-Za-z0-9\-]/', '', (string) $code);
     }
 
     public function generateQrCode(string $data, int $size = 5): string
@@ -122,10 +112,9 @@ class PdfService
         ]);
     }
 
-
     public function downloadPdf(string $view, array $data, string $filename = 'file.pdf', array $config = [])
     {
-//        return PDF::loadView($view, $data, [], $config)->download($filename);
+        //        return PDF::loadView($view, $data, [], $config)->download($filename);
         return $this->generatePdf($view, $data, $filename, $config);
     }
 
@@ -162,8 +151,8 @@ class PdfService
             'margin_top' => 2,
             'margin_bottom' => 0,
             'font_data' => [
-                'tajawal' => []
-            ]
+                'tajawal' => [],
+            ],
         ];
 
         return PDF::loadView($view, $data, [], $config)->stream($filename);

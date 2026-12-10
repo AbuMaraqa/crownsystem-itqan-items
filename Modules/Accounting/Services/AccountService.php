@@ -9,6 +9,7 @@ use Modules\Accounting\Entities\AccountMapping;
 use Modules\Accounting\Enums\AccountType;
 use Modules\Core\Entities\User;
 use Modules\Core\Support\SafeDelete;
+use Modules\Core\Support\SqlDialect;
 
 class AccountService
 {
@@ -18,6 +19,12 @@ class AccountService
      * @var array<int, string>
      */
     public const PAYABLE_ROLES = ['Supplier', 'Delivery Company', 'Shipping Company', 'Insurance Company', 'Clearance Company', 'Service Provider'];
+
+    /** حسابات العملاء والموردين: رقم الحساب الاب وبعده اربع خانات (11300001)، قرار المالك. */
+    public const PARTY_CODE_DIGITS = 4;
+
+    /** مفاتيح ربط الحساب الاب للعملاء والموردين (AccountMapping Core.*). */
+    private const PARTY_PARENT_KEYS = ['customer_account_parent', 'supplier_account_parent'];
 
     public function create(array $data): Account
     {
@@ -73,7 +80,7 @@ class AccountService
             // الحساب الاب الصحيح بنوعه وطبيعة رصيده. حساب عليه قيود يبقى كما هو.
             if ($parent && $existing->parent_id !== $parent->id && $parentKey !== 'user_account_parent' && ! $existing->hasJournalLines()) {
                 $existing->update([
-                    'code' => $this->nextChildCode($parent->id, $parent->type),
+                    'code' => $this->nextChildCode($parent->id, $parent->type, $this->codeDigits($parentKey)),
                     'parent_id' => $parent->id,
                     'type' => $parent->type->value(),
                     'normal_balance' => $parent->normal_balance->value(),
@@ -87,9 +94,9 @@ class AccountService
             return null;
         }
 
-        return DB::transaction(function () use ($user, $parent) {
+        return DB::transaction(function () use ($user, $parent, $parentKey) {
             $account = Account::create([
-                'code' => $this->nextChildCode($parent->id, $parent->type),
+                'code' => $this->nextChildCode($parent->id, $parent->type, $this->codeDigits($parentKey)),
                 'parent_id' => $parent->id,
                 'type' => $parent->type->value(),
                 'normal_balance' => $parent->normal_balance->value(),
@@ -157,7 +164,19 @@ class AccountService
         return SafeDelete::attempt(fn () => $account->delete());
     }
 
-    public function nextChildCode(?int $parentId, AccountType|int|string|null $type = null): string
+    /**
+     * خانات رقم الحساب بعد رقم الاب: اربع للعميل والمورد، وnull (القاعدة الحالية) لغيرهما.
+     */
+    private function codeDigits(string $parentKey): ?int
+    {
+        return in_array($parentKey, self::PARTY_PARENT_KEYS, true) ? self::PARTY_CODE_DIGITS : null;
+    }
+
+    /**
+     * الرقم التالي تحت حساب اب. $digits: رقم الاب وبعده هذا العدد من الخانات، محسوباً من الاخوة
+     * بهذا الطول فقط (حسابات العملاء والموردين)؛ وبدونه القاعدة الحالية (خانتان او اكثر حسب الاطول).
+     */
+    public function nextChildCode(?int $parentId, AccountType|int|string|null $type = null, ?int $digits = null): string
     {
         $parent = $parentId ? Account::query()->find($parentId) : null;
         $prefix = $parent?->code;
@@ -173,6 +192,10 @@ class AccountService
                 AccountType::EXPENSE => '5000',
                 default => '1000',
             };
+        }
+
+        if ($digits !== null && ($code = $this->nextFixedChildCode($parent, $digits)) !== null) {
+            return $code;
         }
 
         // الاطول اولاً: الترتيب النصي وحده يجعل 113099 بعد 1130100 فيتكرر الرقم. والمحذوف رقمه محجوز.
@@ -191,6 +214,28 @@ class AccountService
         $number = (int) substr($lastCode, strlen($prefix));
 
         return $prefix.str_pad((string) ($number + 1), $suffixLength, '0', STR_PAD_LEFT);
+    }
+
+    /**
+     * رقم الاب وبعده $digits خانات بعد اكبر رقم بهذا الطول بين الاخوة (والمحذوف رقمه محجوز)،
+     * او null اذا امتلأت الخانات (فتعود القاعدة الحالية).
+     */
+    private function nextFixedChildCode(Account $parent, int $digits): ?string
+    {
+        $prefix = (string) $parent->code;
+        $length = strlen($prefix) + $digits;
+
+        $last = Account::withTrashed()
+            ->where('parent_id', $parent->id)
+            ->where('code', 'like', $prefix.'%')
+            ->whereRaw(SqlDialect::charLength('code').' = ?', [$length])
+            ->pluck('code')
+            ->map(fn ($code): string => substr((string) $code, strlen($prefix)))
+            ->filter(fn (string $suffix): bool => ctype_digit($suffix))
+            ->map(fn (string $suffix): int => (int) $suffix)
+            ->max() ?? 0;
+
+        return $last + 1 < 10 ** $digits ? $prefix.str_pad((string) ($last + 1), $digits, '0', STR_PAD_LEFT) : null;
     }
 
     private function normalizeAccountData(array $data): array

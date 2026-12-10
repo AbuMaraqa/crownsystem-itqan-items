@@ -49,9 +49,7 @@ class ProductionOrderService
 
             $data['reference_no'] = app(ReferenceNumberService::class)->generate(
                 'production_order',
-                $data['order_date'],
-                ['prefix' => 'PROD']
-            );
+                $data['order_date'], ['branch_id' => $data['branch_id'] ?? null]);
             $data['status'] = ProductionOrderStatus::DRAFT->value();
             $data['created_by'] = $data['created_by'] ?? auth()->id();
 

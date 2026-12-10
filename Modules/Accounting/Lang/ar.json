@@ -1497,5 +1497,7 @@
     "Sales invoice due": "استحقاق فاتورة بيع",
     "Purchase invoice due": "استحقاق فاتورة شراء",
     "Incoming cheque due": "استحقاق شيك وارد",
-    "Outgoing cheque due": "استحقاق شيك صادر"
+    "Outgoing cheque due": "استحقاق شيك صادر",
+    "Period Closing Voucher": "سند إقفال الفترة",
+    "Manual No": "الرقم اليدوي"
 }

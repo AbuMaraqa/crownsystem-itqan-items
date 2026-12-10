@@ -261,7 +261,7 @@ class ItemTreePagesTest extends TestCase
 
         $created = Product::query()->where('barcode', 'H-1')->firstOrFail();
 
-        $this->assertSame('00009001', $created->sku);
+        $this->assertSame('000090001', $created->sku);
         $this->assertTrue($created->categories()->whereKey($this->category->id)->exists());
     }
 

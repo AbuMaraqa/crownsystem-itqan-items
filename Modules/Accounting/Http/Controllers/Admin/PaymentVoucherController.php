@@ -28,9 +28,9 @@ class PaymentVoucherController extends VoucherController
         return 'accounting.payment-vouchers';
     }
 
-    protected function sequence(): array
+    protected function sequence(): string
     {
-        return ['payment_voucher', 'PMT'];
+        return 'payment_voucher';
     }
 
     protected function service(): PaymentVoucherService

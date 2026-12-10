@@ -24,6 +24,7 @@ use Modules\Items\Enums\ItemType;
 use Modules\Items\Enums\ProductStatus;
 use Modules\Items\Enums\ProfileThickness;
 use Modules\Items\Enums\ServiceKind;
+use Modules\Items\Support\ItemCode;
 use Spatie\Activitylog\LogOptions;
 use Spatie\Activitylog\Traits\LogsActivity;
 use Spatie\MediaLibrary\HasMedia;
@@ -137,11 +138,36 @@ class Product extends Model implements HasMedia, TranslatableContract
     {
         parent::booted();
 
-        static::creating(function ($model) {
-            // تعيين SKU قبل الحفظ
-            if (empty($model->sku)) {
-                $model->sku = self::generateUniqueSku();
+        // رقم الصنف الفارغ من ItemCode: ابن الصنف (لون أو متغيّر) رقم أبيه وبعده رقمه، والصنف
+        // بلا رقم يُرقَّم تحت UNFILED حتى يُحفظ في تصنيف. لا رقم عشوائياً.
+        static::creating(function (self $product): void {
+            if (filled($product->sku)) {
+                return;
             }
+
+            $parent = $product->parent_id ? static::withTrashed()->find($product->parent_id) : null;
+
+            $product->sku = $parent
+                ? ItemCode::forChild($parent, $product->category_finish_id ? (int) $product->category_finish_id : null)
+                : ItemCode::itemOrFail(ItemCode::UNFILED);
+        });
+
+        // تغيّر رقم الصنف (نقل، اعادة ترقيم، تعديل): أبناؤه يتبعونه.
+        static::updated(function (self $product): void {
+            if ($product->parent_id || ! $product->wasChanged('sku') || blank($product->getOriginal('sku'))) {
+                return;
+            }
+
+            $old = (string) $product->getOriginal('sku');
+
+            static::withTrashed()->where('parent_id', $product->id)->orderBy('id')->get()->each(function (self $child) use ($old, $product): void {
+                $sku = ItemCode::rebase((string) $child->sku, $old, (string) $product->sku);
+
+                if ($sku !== null) {
+                    $child->sku = ItemCode::unique($sku, (int) $child->id);
+                    $child->save();
+                }
+            });
         });
 
         static::saving(fn (self $product) => $product->applyItemTypeProfileRules());
@@ -423,13 +449,12 @@ class Product extends Model implements HasMedia, TranslatableContract
         return $slug;
     }
 
-    public static function generateUniqueSku()
+    /**
+     * الرمز المطبوع على ملصق الصنف: باركوده، وبلا باركود رقمه.
+     */
+    public function getLabelCodeAttribute(): string
     {
-        do {
-            $sku = 'SKU-'.strtoupper(Str::random(8));
-        } while (self::where('sku', $sku)->exists());
-
-        return $sku;
+        return (string) ($this->barcode ?: $this->sku);
     }
 
     public function tags(): BelongsToMany

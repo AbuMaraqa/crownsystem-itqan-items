@@ -5,65 +5,123 @@ namespace Modules\Core\Services;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Schema;
+use Modules\Core\Entities\ReferenceNumberFormat;
 use Modules\Core\Entities\ReferenceSequence;
+use Modules\Core\Enums\NumberingReset;
+use Modules\Core\Support\DocumentTypes;
 
+/**
+ * المولّد الوحيد لأرقام المستندات (البادئة-السنة-التسلسل: SINV-2026-00001).
+ *
+ * - النوع من سجل DocumentTypes، وإعداداته من «إعدادات الترقيم» (ReferenceNumberFormat).
+ * - الفترة من تاريخ المستند نفسه (سنة او شهر او بلا فترة)، والمعاينة بالقاعدة نفسها.
+ * - العدّاد لكل فرع اختياري: مفتاحه scope_key = معرّف الفرع، ويظهر الفرع في الرقم (B3).
+ * - العدّاد مقفول (lockForUpdate)، ورقم يحمله مستند قديم في جدول النوع يُتخطّى، فلا يتكرر رقم.
+ */
 class ReferenceNumberService
 {
-    public function generate(string $sequenceCode, CarbonInterface|string|null $date = null, array $options = []): string
+    /**
+     * @param  array{branch_id?: int|string|null}  $options
+     */
+    public function generate(string $type, CarbonInterface|string|null $date = null, array $options = []): string
     {
-        $date = $this->resolveDate($date);
-        $periodKey = $this->periodKey($date, $options);
-        $scopeKey = (string) ($options['scope_key'] ?? '');
-        $prefix = $this->prefix($sequenceCode, $options);
-        $padding = (int) ($options['padding'] ?? 5);
-        $separator = (string) ($options['separator'] ?? '-');
+        $format = $this->format($type);
+        $periodKey = $this->periodKey($format['reset'], $this->resolveDate($date));
+        $scopeKey = $this->scopeKey($format, $options);
+        [$table, $column] = DocumentTypes::column($type);
 
-        return DB::transaction(function () use ($sequenceCode, $periodKey, $scopeKey, $prefix, $padding, $separator) {
+        return DB::transaction(function () use ($type, $format, $periodKey, $scopeKey, $table, $column): string {
             ReferenceSequence::query()->insertOrIgnore([
-                'sequence_code' => $sequenceCode,
-                'prefix' => $prefix,
+                'sequence_code' => $type,
+                'prefix' => $format['prefix'],
                 'period_key' => $periodKey,
                 'scope_key' => $scopeKey,
                 'last_number' => 0,
-                'padding' => $padding,
+                'padding' => $format['digits'],
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
 
             $sequence = ReferenceSequence::query()
-                ->where('sequence_code', $sequenceCode)
+                ->where('sequence_code', $type)
                 ->where('period_key', $periodKey)
                 ->where('scope_key', $scopeKey)
                 ->lockForUpdate()
                 ->firstOrFail();
 
+            $number = (int) $sequence->last_number;
+            $checkTaken = Schema::hasTable($table);
+
+            do {
+                $reference = $this->compose($format, $periodKey, $scopeKey, ++$number);
+            } while ($checkTaken && DB::table($table)->where($column, $reference)->exists());
+
             $sequence->forceFill([
-                'prefix' => $prefix,
-                'last_number' => $sequence->last_number + 1,
-                'padding' => $padding,
+                'prefix' => $format['prefix'],
+                'last_number' => $number,
+                'padding' => $format['digits'],
             ])->save();
 
-            return $this->format($prefix, $periodKey, $sequence->last_number, $padding, $separator);
+            return $reference;
         });
     }
 
-    public function preview(string $sequenceCode, CarbonInterface|string|null $date = null, array $options = []): string
+    /**
+     * الرقم الذي سيأخذه المستند اذا حُفظ بهذا التاريخ (والفرع)، بلا حجز.
+     *
+     * @param  array{branch_id?: int|string|null}  $options
+     */
+    public function preview(string $type, CarbonInterface|string|null $date = null, array $options = []): string
     {
-        $date = $this->resolveDate($date);
-        $periodKey = $this->periodKey($date, $options);
-        $scopeKey = (string) ($options['scope_key'] ?? '');
-        $prefix = $this->prefix($sequenceCode, $options);
-        $padding = (int) ($options['padding'] ?? 5);
-        $separator = (string) ($options['separator'] ?? '-');
+        $format = $this->format($type);
+        $periodKey = $this->periodKey($format['reset'], $this->resolveDate($date));
+        $scopeKey = $this->scopeKey($format, $options);
 
         $lastNumber = ReferenceSequence::query()
-            ->where('sequence_code', $sequenceCode)
+            ->where('sequence_code', $type)
             ->where('period_key', $periodKey)
             ->where('scope_key', $scopeKey)
             ->value('last_number') ?: 0;
 
-        return $this->format($prefix, $periodKey, ((int) $lastNumber) + 1, $padding, $separator);
+        return $this->compose($format, $periodKey, $scopeKey, ((int) $lastNumber) + 1);
+    }
+
+    /**
+     * اعدادات ترقيم النوع: المحفوظة، والا الافتراضية من السجل.
+     *
+     * @return array{prefix: string, digits: int, reset: NumberingReset, per_branch: bool}
+     */
+    public function format(string $type): array
+    {
+        $entry = DocumentTypes::get($type);
+        $saved = ReferenceNumberFormat::query()->where('document_type', $type)->first();
+
+        if (! $saved) {
+            return [
+                'prefix' => $entry['prefix'],
+                'digits' => ReferenceNumberFormat::DEFAULT_DIGITS,
+                'reset' => NumberingReset::YEARLY,
+                'per_branch' => false,
+            ];
+        }
+
+        return [
+            'prefix' => (string) $saved->prefix,
+            'digits' => max(ReferenceNumberFormat::MIN_DIGITS, min(ReferenceNumberFormat::MAX_DIGITS, (int) $saved->digits)),
+            'reset' => $saved->reset ?? NumberingReset::YEARLY,
+            'per_branch' => (bool) $saved->per_branch && $entry['branch'],
+        ];
+    }
+
+    /**
+     * مثال على شكل الرقم الاول بالاعدادات المعطاة (لصفحة الاعدادات)، بالفرع 1 ان كان لكل فرع عدّاد.
+     *
+     * @param  array{prefix: string, digits: int, reset: NumberingReset, per_branch: bool}  $format
+     */
+    public function example(array $format, CarbonInterface $date): string
+    {
+        return $this->compose($format, $this->periodKey($format['reset'], $date), $format['per_branch'] ? '1' : '', 1);
     }
 
     private function resolveDate(CarbonInterface|string|null $date): CarbonInterface
@@ -75,31 +133,34 @@ class ReferenceNumberService
         return $date ? Carbon::parse($date) : now();
     }
 
-    private function periodKey(CarbonInterface $date, array $options): string
+    private function periodKey(NumberingReset $reset, CarbonInterface $date): string
     {
-        $periodFormat = $options['period_format'] ?? 'Ym';
+        $format = $reset->periodFormat();
 
-        return $periodFormat ? $date->format($periodFormat) : '';
+        return $format === '' ? '' : $date->format($format);
     }
 
-    private function prefix(string $sequenceCode, array $options): string
+    /**
+     * @param  array{prefix: string, digits: int, reset: NumberingReset, per_branch: bool}  $format
+     * @param  array{branch_id?: int|string|null}  $options
+     */
+    private function scopeKey(array $format, array $options): string
     {
-        if (filled($options['prefix'] ?? null)) {
-            return (string) $options['prefix'];
-        }
+        $branchId = (int) ($options['branch_id'] ?? 0);
 
-        $prefix = preg_replace('/[^A-Za-z0-9]/', '', $sequenceCode) ?: $sequenceCode;
-
-        return Str::upper($prefix);
+        return $format['per_branch'] && $branchId > 0 ? (string) $branchId : '';
     }
 
-    private function format(string $prefix, string $periodKey, int $number, int $padding, string $separator): string
+    /**
+     * @param  array{prefix: string, digits: int, reset: NumberingReset, per_branch: bool}  $format
+     */
+    private function compose(array $format, string $periodKey, string $scopeKey, int $number): string
     {
         return collect([
-            $prefix,
+            $format['prefix'],
+            $scopeKey === '' ? '' : 'B'.$scopeKey,
             $periodKey,
-            str_pad((string) $number, $padding, '0', STR_PAD_LEFT),
-        ])->filter(fn (string $part) => $part !== '')
-            ->implode($separator);
+            str_pad((string) $number, $format['digits'], '0', STR_PAD_LEFT),
+        ])->filter(fn (string $part): bool => $part !== '')->implode('-');
     }
 }

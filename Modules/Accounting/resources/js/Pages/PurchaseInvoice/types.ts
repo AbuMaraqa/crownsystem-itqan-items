@@ -17,6 +17,7 @@ export interface PurchaseInvoiceForm {
     tax_id: number | null;
     invoice_discount: string | number | null;
     notes: string | null;
+    manual_no: string | null;
     items: GridRow[];
 }
 

@@ -3,9 +3,7 @@
 namespace Modules\Accounting\Services;
 
 use DomainException;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use Modules\Accounting\Entities\Account;
 use Modules\Accounting\Entities\AccountBalance;
 use Modules\Accounting\Entities\AccountingPeriod;
 use Modules\Accounting\Entities\JournalEntry;
@@ -41,7 +39,6 @@ class JournalEntryService
             return $entry->load(['lines.account.translations', 'lines.branch', 'lines.currency']);
         });
     }
-
 
     public function updateDraft(JournalEntry $entry, array $data, array $lines): JournalEntry
     {
@@ -95,7 +92,7 @@ class JournalEntryService
                 'posted_by' => auth()->id(),
             ]);
 
-            $entry->lines()->with('account')->get()->each(fn($line) => $this->applyLineToBalance($entry, $line));
+            $entry->lines()->with('account')->get()->each(fn ($line) => $this->applyLineToBalance($entry, $line));
 
             return $entry->refresh()->load(['lines.account.translations', 'lines.branch', 'lines.currency']);
         });
@@ -129,11 +126,11 @@ class JournalEntryService
             $reversal = $this->createDraft([
                 'entry_date' => $reversalDate ?: $this->reversalDate($entry),
                 'reference_no' => $entry->entry_number,
-                'description' => $description ?: __('Reversal for') . ' ' . $entry->entry_number,
+                'description' => $description ?: __('Reversal for').' '.$entry->entry_number,
                 'source_module' => 'Accounting',
                 'source_type' => 'Reversal',
                 'reversal_of_entry_id' => $entry->id,
-            ], $entry->lines->map(fn($line) => [
+            ], $entry->lines->map(fn ($line) => [
                 'account_id' => $line->account_id,
                 'branch_id' => $line->branch_id,
                 'currency_id' => $line->currency_id,
@@ -143,7 +140,7 @@ class JournalEntryService
                 // المبلغ بالعملة الاساسية يُنقل كما هو (لا يُعاد حسابه) ليعكس القيد الاصلي تماماً.
                 'debit_base' => $line->credit_base,
                 'credit_base' => $line->debit_base,
-                'description' => $description ?: __('Reversal for') . ' ' . $entry->entry_number,
+                'description' => $description ?: __('Reversal for').' '.$entry->entry_number,
             ])->toArray());
 
             $reversal->update(['reversal_of_entry_id' => $entry->id]);
@@ -184,15 +181,15 @@ class JournalEntryService
     }
 
     /**
-     * رقم القيد من عدّاد مقفول (ReferenceNumberService) حسب شهر تاريخ القيد، فلا يتكرر
-     * مع الطلبات المتزامنة. الارقام القديمة المحجوزة (قبل العدّاد) تُتخطّى.
+     * رقم القيد من عدّاد مقفول (ReferenceNumberService) حسب تاريخ القيد واعدادات الترقيم، فلا
+     * يتكرر مع الطلبات المتزامنة. الارقام القديمة المحجوزة (قبل العدّاد) تُتخطّى.
      */
     public function nextEntryNumber(?string $date = null): string
     {
         $references = app(ReferenceNumberService::class);
 
         do {
-            $number = $references->generate('journal_entry', $date ?: now()->toDateString(), ['prefix' => 'JE']);
+            $number = $references->generate('journal_entry', $date ?: now()->toDateString());
         } while (JournalEntry::withTrashed()->where('entry_number', $number)->exists());
 
         return $number;

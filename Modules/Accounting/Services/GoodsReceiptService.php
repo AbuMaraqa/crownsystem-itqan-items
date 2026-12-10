@@ -45,7 +45,7 @@ class GoodsReceiptService
             $header = $this->normalizeHeader($data, $order);
             $items = $this->normalizeItems($order, $data['items'] ?? [], null);
 
-            $header['reference_no'] = app(ReferenceNumberService::class)->generate('goods_receipt', $header['receipt_date'], ['prefix' => 'GRN']);
+            $header['reference_no'] = app(ReferenceNumberService::class)->generate('goods_receipt', $header['receipt_date']);
             $header['status'] = InventoryDocumentStatus::DRAFT->value();
             $header['created_by'] = $data['created_by'] ?? auth()->id();
 

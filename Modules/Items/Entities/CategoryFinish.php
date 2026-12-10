@@ -5,7 +5,7 @@ namespace Modules\Items\Entities;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Support\Facades\DB;
+use Modules\Items\Support\ItemCode;
 use Spatie\Activitylog\LogOptions;
 use Spatie\Activitylog\Traits\LogsActivity;
 
@@ -48,9 +48,7 @@ class CategoryFinish extends Model
                 return;
             }
 
-            $categories = (new Category)->getTable();
-            DB::table($categories)->where('id', $group->category_id)->increment('last_colour_number');
-            $group->number = (int) DB::table($categories)->where('id', $group->category_id)->value('last_colour_number');
+            $group->number = ItemCode::nextColourNumber((int) $group->category_id);
         });
     }
 

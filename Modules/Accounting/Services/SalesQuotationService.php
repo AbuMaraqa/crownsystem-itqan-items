@@ -13,7 +13,6 @@ use Modules\Accounting\Support\GridLine;
 use Modules\Accounting\Support\ItemsGrid;
 use Modules\Accounting\Support\WeightPieces;
 use Modules\Core\Services\ReferenceNumberService;
-use Modules\Items\Entities\Product;
 
 class SalesQuotationService
 {
@@ -30,9 +29,7 @@ class SalesQuotationService
             $data = array_merge($data, $this->calculateTotals($items, $data['quotation_discount'], $data['tax_rate']));
             $data['reference_no'] = app(ReferenceNumberService::class)->generate(
                 'sales_quotation',
-                $data['quotation_date'],
-                ['prefix' => 'SQUO']
-            );
+                $data['quotation_date'], ['branch_id' => $data['branch_id'] ?? null]);
             $data['status'] = SalesQuotationStatus::DRAFT->value();
             $data['created_by'] = $data['created_by'] ?? auth()->id();
 

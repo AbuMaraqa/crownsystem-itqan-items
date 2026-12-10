@@ -6,17 +6,18 @@ use Modules\Core\Http\Controllers\Admin\CurrencyController;
 use Modules\Core\Http\Controllers\Admin\DashboardController;
 use Modules\Core\Http\Controllers\Admin\ModuleSelectorController;
 use Modules\Core\Http\Controllers\Admin\NotificationController;
+use Modules\Core\Http\Controllers\Admin\NumberingSettingController;
 use Modules\Core\Http\Controllers\Admin\ProfileController;
 use Modules\Core\Http\Controllers\Admin\RoleController;
-use Modules\Core\Http\Controllers\Admin\TwoFactorController;
 use Modules\Core\Http\Controllers\Admin\SettingController;
+use Modules\Core\Http\Controllers\Admin\TwoFactorController;
 use Modules\Core\Http\Controllers\Admin\UserController;
 
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::group(
         [
             'prefix' => \Mcamara\LaravelLocalization\Facades\LaravelLocalization::setLocale(),
-            'middleware' => ['localeSessionRedirect', 'localizationRedirect', 'localeViewPath']
+            'middleware' => ['localeSessionRedirect', 'localizationRedirect', 'localeViewPath'],
         ],
         function () {
 
@@ -39,6 +40,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
                 Route::get('/settings', [SettingController::class, 'index'])->name('settings')->can('Setting View List');
                 Route::put('/settings', [SettingController::class, 'update'])->name('settings.update')->can('Setting Update');
+                Route::get('/settings/numbering', [NumberingSettingController::class, 'index'])->name('settings.numbering')->can('Document Numbering View List');
+                Route::put('/settings/numbering', [NumberingSettingController::class, 'update'])->name('settings.numbering.update')->can('Document Numbering Update');
 
                 // حساب المستخدم الحالي نفسه، فلا صلاحية اضافية.
                 Route::prefix('profile')->name('profile.')->controller(ProfileController::class)->group(function () {

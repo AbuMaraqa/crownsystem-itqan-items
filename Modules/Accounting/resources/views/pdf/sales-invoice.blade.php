@@ -10,6 +10,7 @@
         [__('Invoice Date'), $invoice->invoice_date?->format('d/m/Y')],
         [__('Due Date'), $invoice->due_date?->format('d/m/Y')],
         [__('Invoice No'), $invoice->reference_no],
+        filled($invoice->manual_no) ? [__('Manual No'), $invoice->manual_no] : null,
         [__('Sales Order'), $invoice->salesOrder?->reference_no],
         [__('Currency'), $invoice->currency?->code],
         [__('Tax'), $invoice->tax?->name ?? __('No tax')],

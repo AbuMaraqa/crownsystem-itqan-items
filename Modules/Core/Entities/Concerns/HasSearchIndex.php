@@ -38,7 +38,7 @@ trait HasSearchIndex
      */
     public static function searchCodeColumns(): array
     {
-        $codes = ['reference_no', 'entry_number', 'cheque_number', 'supplier_reference', 'order_number', 'code', 'sku', 'barcode', 'phone', 'email'];
+        $codes = ['reference_no', 'manual_no', 'entry_number', 'cheque_number', 'supplier_reference', 'order_number', 'code', 'sku', 'barcode', 'phone', 'email'];
 
         return array_values(array_filter(static::searchColumns(), fn (string $column): bool => in_array(Str::afterLast($column, '.'), $codes, true)));
     }

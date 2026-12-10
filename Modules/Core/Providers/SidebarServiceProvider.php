@@ -42,6 +42,7 @@ class SidebarServiceProvider extends ServiceProvider
         $sidebar->add(
             (new SidebarGroup('Settings', 'solar-settings-bold-duotone', [], 140))
                 ->add(new SidebarItem('System Settings', 'solar-settings-bold-duotone', ['Setting View List'], 'settings'))
+                ->add(new SidebarItem('Numbering Settings', 'solar-hashtag-square-bold-duotone', ['Document Numbering View List'], 'settings.numbering'))
                 ->add(new SidebarItem('Roles And Permissions', 'solar-lock-bold-duotone', ['Roles And Permissions View List'], 'roles.index'))
                 ->add(new SidebarItem('Currencies', 'solar-wallet-money-bold-duotone', ['Currency View List'], 'currencies.index'))
                 ->add(new SidebarItem('Countries', 'solar-global-bold-duotone', ['Country View List'], 'countries.index'))

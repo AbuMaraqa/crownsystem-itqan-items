@@ -36,6 +36,7 @@ class PurchaseInvoiceRequest extends FormRequest
             'tax_id' => ['nullable', 'integer', 'exists:'.$prefix.'taxes,id'],
             'invoice_discount' => ['nullable', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string'],
+            'manual_no' => ['nullable', 'string', 'max:100'],
             ...$this->itemsGridRules(),
             'items.*.purchase_order_item_id' => ['nullable', 'integer', 'exists:'.$prefix.'purchase_order_items,id'],
             'items.*.pieces.*.purchase_order_item_piece_id' => ['nullable', 'integer'],
@@ -57,6 +58,7 @@ class PurchaseInvoiceRequest extends FormRequest
             'tax_id' => __('Tax'),
             'invoice_discount' => __('Invoice Discount'),
             'notes' => __('Notes'),
+            'manual_no' => __('Manual No'),
             ...$this->itemsGridAttributes(),
         ];
     }

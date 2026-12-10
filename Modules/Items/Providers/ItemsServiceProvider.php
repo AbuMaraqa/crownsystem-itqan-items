@@ -12,6 +12,7 @@ use Modules\Items\Console\Commands\AssignColourlessGroups;
 use Modules\Items\Console\Commands\BackfillLegacyFields;
 use Modules\Items\Console\Commands\ItqanCategoryMap;
 use Modules\Items\Console\Commands\RebuildSearchIndex;
+use Modules\Items\Console\Commands\RenumberItems;
 use Modules\Items\Console\Commands\ResetCatalog;
 use Modules\Items\Entities\BrandTranslation;
 use Modules\Items\Entities\Category;
@@ -113,6 +114,7 @@ class ItemsServiceProvider extends ServiceProvider
             RebuildSearchIndex::class,
             ResetCatalog::class,
             AssignColourlessGroups::class,
+            RenumberItems::class,
         ]);
     }
 

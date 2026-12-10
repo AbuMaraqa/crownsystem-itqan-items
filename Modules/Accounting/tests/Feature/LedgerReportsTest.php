@@ -70,15 +70,15 @@ class LedgerReportsTest extends TestCase
         app(FiscalYearService::class)->create(['name' => 'Overlap', 'starts_at' => '2026-06-01', 'ends_at' => '2027-05-31']);
     }
 
-    public function test_entry_numbers_follow_the_entry_month_and_never_repeat(): void
+    public function test_entry_numbers_follow_the_entry_year_and_never_repeat(): void
     {
         $first = $this->postEntry('2026-03-10', '1110', '4100', 100);
         $second = $this->postEntry('2026-03-11', '1110', '4100', 100);
-        $other = $this->postEntry('2026-04-01', '1110', '4100', 100);
+        $other = $this->postEntry('2025-12-31', '1110', '4100', 100);
 
-        $this->assertSame('JE-202603-00001', $first->entry_number);
-        $this->assertSame('JE-202603-00002', $second->entry_number);
-        $this->assertSame('JE-202604-00001', $other->entry_number);
+        $this->assertSame('JE-2026-00001', $first->entry_number);
+        $this->assertSame('JE-2026-00002', $second->entry_number);
+        $this->assertSame('JE-2025-00001', $other->entry_number);
     }
 
     public function test_an_entry_cannot_be_posted_twice(): void

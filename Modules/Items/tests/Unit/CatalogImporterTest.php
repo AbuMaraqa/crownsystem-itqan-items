@@ -49,10 +49,19 @@ class CatalogImporterTest extends TestCase
         ], allFinishes: true);
 
         $parent = Product::query()->whereNull('parent_id')->sole();
-        $children = Product::query()->where('parent_id', $parent->id)->with('finish')->orderBy('sku')->get();
+        $children = collect(['00001001', '00009001'])->map(fn (string $legacy): Product => $this->byLegacy($legacy)->load('finish'));
 
-        $this->assertSame(['00001001', '00009001'], $children->pluck('sku')->all());
+        $this->assertSame([$parent->id, $parent->id], $children->pluck('parent_id')->map(fn ($id): int => (int) $id)->all());
         $this->assertSame(['ابيض', 'بدون دهان'], $children->map(fn (Product $child) => $child->finish->name)->all());
+        // رقم الابن رقم الاب ثم رقم لون التصنيف؛ رقم إتقان باركود إضافي له.
+        $this->assertSame($parent->categories()->value('code').'0001', $parent->sku);
+        foreach ($children as $child) {
+            $group = CategoryFinish::query()->with('category')->find($child->category_finish_id);
+            $this->assertNotNull($group->number);
+            $this->assertStringStartsWith($parent->sku.'-', $child->sku);
+            $this->assertStringEndsWith('-'.$group->number, $child->sku);
+            $this->assertLessThanOrEqual((int) $group->category->last_colour_number, (int) $group->number);
+        }
         $this->assertSame('809712', $parent->barcode);
         $this->assertSame('weight', $parent->pricing_type);
     }
@@ -149,8 +158,8 @@ class CatalogImporterTest extends TestCase
         ]);
 
         $this->assertSame(1, Finish::query()->whereRaw('LOWER(name) = ?', ['fine iron'])->count());
-        $this->assertSame(1, Product::query()->whereNotNull('parent_id')->where('sku', '00008001')->count());
-        $this->assertSame(1, Product::query()->whereNotNull('parent_id')->where('sku', '00168001')->count());
+        $this->assertNotNull($this->byLegacy('00008001')->parent_id);
+        $this->assertNotNull($this->byLegacy('00168001')->parent_id);
     }
 
     public function test_profile_in_two_price_groups_of_different_systems_is_one_parent_with_two_children(): void
@@ -167,11 +176,14 @@ class CatalogImporterTest extends TestCase
         ]);
 
         $parent = Product::query()->whereNull('parent_id')->sole();
-        $groups = Product::query()->where('parent_id', $parent->id)->orderBy('sku')->pluck('category_finish_id', 'sku');
+        $spear = $this->byLegacy('00024001');
+        $royal = $this->byLegacy('00033001');
 
-        $this->assertSame(['00024001', '00033001'], $groups->keys()->all());
-        $this->assertSame('00024', CategoryFinish::query()->find($groups['00024001'])->legacy_code);
-        $this->assertSame('00033', CategoryFinish::query()->find($groups['00033001'])->legacy_code);
+        $this->assertSame([$parent->id, $parent->id], [(int) $spear->parent_id, (int) $royal->parent_id]);
+        $this->assertSame('00024', CategoryFinish::query()->find($spear->category_finish_id)->legacy_code);
+        $this->assertSame('00033', CategoryFinish::query()->find($royal->category_finish_id)->legacy_code);
+        // لونان من تصنيفين برقم لون واحد: لون التصنيف الآخر يحمل رمزه كاملاً، فلا يتكرر الرقم.
+        $this->assertNotSame($spear->sku, $royal->sku);
     }
 
     public function test_children_carry_their_price_group_and_no_barcode(): void
@@ -241,8 +253,8 @@ class CatalogImporterTest extends TestCase
         ]);
 
         $this->assertSame(1, $report['children_deactivated']);
-        $this->assertSame(0, (int) Product::query()->where('sku', '00001001')->value('is_active'));
-        $this->assertSame(1, (int) Product::query()->where('sku', '00009001')->value('is_active'));
+        $this->assertSame(0, (int) $this->byLegacy('00001001')->is_active);
+        $this->assertSame(1, (int) $this->byLegacy('00009001')->is_active);
     }
 
     public function test_parent_category_is_the_most_frequent_system(): void
@@ -302,8 +314,16 @@ class CatalogImporterTest extends TestCase
         $this->assertNull($accessory->min_limit_2);
         $this->assertSame(['222'], DB::table(config('items.table_prefix').'product_barcodes')->where('product_id', $accessory->id)->pluck('barcode')->all());
 
-        $child = Product::query()->where('sku', '00009001')->sole();
+        $child = $this->byLegacy('00009001');
         $this->assertSame('18.50', number_format((float) $child->cost_price, 2, '.', ''));
+    }
+
+    /**
+     * الابن برقم إتقان القديم، وهو باركود إضافي له.
+     */
+    private function byLegacy(string $legacyId): Product
+    {
+        return Product::query()->whereNotNull('parent_id')->whereHas('productBarcodes', fn ($query) => $query->where('barcode', $legacyId))->sole();
     }
 
     public function test_running_twice_creates_nothing_new(): void

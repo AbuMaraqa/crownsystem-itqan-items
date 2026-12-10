@@ -17,6 +17,8 @@ import { createGridApi } from '../parts/items-grid/api';
 import { money } from '../parts/items-grid/useItemsGrid';
 import type { Option } from '../parts/types';
 import type { PurchaseDocumentOptions } from '../PurchaseQuotation/types';
+import { useReferencePreview } from '../parts/useReferencePreview';
+
 import { DOCUMENT, type InvoiceDraft, type PurchaseReturnAddForm } from './types';
 
 /**
@@ -36,6 +38,7 @@ const props = defineProps<
 >();
 
 const form = useForm<PurchaseReturnAddForm>(props.purchaseReturn);
+const previewNo = useReferencePreview('purchase_return', props.referenceNo, () => form.return_date);
 const api = createGridApi(DOCUMENT, () => ({ partyId: form.client_id, exchangeRate: null }));
 const invoices = shallowRef<Option[]>([]);
 const draft = ref<InvoiceDraft | null>(null);
@@ -107,7 +110,7 @@ watch(
         <div class="grid gap-4 lg:grid-cols-3">
             <Card class="lg:col-span-2" :title="t('Purchase Return Details')" :description="t('Everything still returnable from the invoice is taken; set the returned quantities on the return page.')">
                 <div class="grid gap-4 sm:grid-cols-2">
-                    <TextInput :model-value="referenceNo" :label="t('Reference No')" dir="ltr" disabled />
+                    <TextInput :model-value="previewNo" :label="t('Reference No')" dir="ltr" disabled />
                     <TextInput :model-value="statusLabel" :label="t('Status')" disabled />
                     <TextInput v-model="form.return_date" type="date" :label="t('Return Date')" required :error="form.errors.return_date" />
                     <RemoteSelect v-model="form.client_id" :url="api.partiesUrl()" :label="t('Supplier')" :placeholder="t('Select')" required :error="form.errors.client_id" />

@@ -55,7 +55,7 @@ class SalesReturnService
             $items = $this->normalizeItems($invoice, $itemsInput === [] ? $this->defaultItems($invoice) : $itemsInput, null);
 
             $header = array_merge($header, $this->calculateTotals($invoice, $items));
-            $header['reference_no'] = app(ReferenceNumberService::class)->generate('sales_return', $header['return_date'], ['prefix' => 'SRET']);
+            $header['reference_no'] = app(ReferenceNumberService::class)->generate('sales_return', $header['return_date'], ['branch_id' => $header['branch_id'] ?? null]);
             $header['status'] = SalesReturnStatus::DRAFT->value();
             $header['created_by'] = $data['created_by'] ?? auth()->id();
 

@@ -31,7 +31,7 @@ class PaymentVoucher extends Model
      */
     public static function searchColumns(): array
     {
-        return ['reference_no', 'notes', 'cheque_number'];
+        return ['reference_no', 'manual_no', 'notes', 'cheque_number'];
     }
 
     protected $fillable = [
@@ -54,6 +54,7 @@ class PaymentVoucher extends Model
         'cancellation_reason',
         'allocated_amount',
         'notes',
+        'manual_no',
         'created_by',
     ];
 

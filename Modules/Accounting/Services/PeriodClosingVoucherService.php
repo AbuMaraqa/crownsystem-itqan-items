@@ -45,7 +45,7 @@ class PeriodClosingVoucherService
             $retainedAccountId = app(LedgerAccounts::class)->mapped(LedgerAccounts::RETAINED_EARNINGS_KEY);
             $currencyId = app(CurrencyExchangeRateService::class)->baseCurrencyId()
                 ?? throw new DomainException(__('Base currency is not configured.'));
-            $reference = app(ReferenceNumberService::class)->generate('period_closing_voucher', $closingDate, ['prefix' => 'PCV']);
+            $reference = app(ReferenceNumberService::class)->generate('period_closing_voucher', $closingDate);
             $description = __('Closing entry for fiscal year').' '.$year->name;
 
             $lines = [];

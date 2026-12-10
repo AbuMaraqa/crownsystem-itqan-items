@@ -15,11 +15,10 @@ use Modules\Accounting\Enums\JournalEntryStatus;
 use Modules\Accounting\Enums\PurchaseInvoiceStatus;
 use Modules\Accounting\Enums\PurchaseOrderStatus;
 use Modules\Accounting\Enums\PurchaseReturnStatus;
-use Modules\Accounting\Support\ItemsGrid;
 use Modules\Accounting\Support\GridLine;
+use Modules\Accounting\Support\ItemsGrid;
 use Modules\Accounting\Support\WeightPieces;
 use Modules\Core\Services\ReferenceNumberService;
-use Modules\Items\Entities\Product;
 use Modules\Items\Support\ProductSearch;
 
 class PurchaseInvoiceService
@@ -49,9 +48,7 @@ class PurchaseInvoiceService
             $data = array_merge($data, $this->calculateTotals($items, $data['invoice_discount'], $data['tax_rate']));
             $data['reference_no'] = app(ReferenceNumberService::class)->generate(
                 'purchase_invoice',
-                $data['invoice_date'],
-                ['prefix' => 'PINV']
-            );
+                $data['invoice_date'], ['branch_id' => $data['branch_id'] ?? null]);
             $data['status'] = PurchaseInvoiceStatus::DRAFT->value();
             $data['created_by'] = $data['created_by'] ?? auth()->id();
 
@@ -442,6 +439,7 @@ class PurchaseInvoiceService
             'invoice_discount' => $this->decimalValue($data['invoice_discount'] ?? ($inheritFromSource ? $sourceDiscount : null) ?? 0),
             'tax_rate' => $this->decimalValue($tax?->rate ?? 0),
             'notes' => $data['notes'] ?? ($inheritFromSource ? $order?->notes : null),
+            'manual_no' => filled($data['manual_no'] ?? null) ? trim((string) $data['manual_no']) : null,
         ];
     }
 
@@ -598,7 +596,7 @@ class PurchaseInvoiceService
 
     private function calculateTotals(array $items, float $invoiceDiscount, float $taxRate): array
     {
-        $subTotal = collect($items)->sum(fn(array $item) => round($item['quantity'] * $item['unit_price'], 4));
+        $subTotal = collect($items)->sum(fn (array $item) => round($item['quantity'] * $item['unit_price'], 4));
         $itemsDiscount = collect($items)->sum('discount_amount');
         $netBeforeInvoiceDiscount = max(round($subTotal - $itemsDiscount, 4), 0);
         $invoiceDiscount = min(max($invoiceDiscount, 0), $netBeforeInvoiceDiscount);
@@ -619,8 +617,8 @@ class PurchaseInvoiceService
         $incomingIds = collect($items)->pluck('id')->filter()->values();
 
         $invoice->items()
-            ->when($incomingIds->isNotEmpty(), fn($query) => $query->whereNotIn('id', $incomingIds))
-            ->when($incomingIds->isEmpty(), fn($query) => $query)
+            ->when($incomingIds->isNotEmpty(), fn ($query) => $query->whereNotIn('id', $incomingIds))
+            ->when($incomingIds->isEmpty(), fn ($query) => $query)
             ->delete();
 
         foreach ($items as $item) {
@@ -655,7 +653,7 @@ class PurchaseInvoiceService
             'source_type' => 'PurchaseInvoice',
             'sourceable_id' => $invoice->id,
             'sourceable_type' => $invoice::class,
-            'description' => __('Purchase invoice') . ' ' . $invoice->reference_no,
+            'description' => __('Purchase invoice').' '.$invoice->reference_no,
             'created_by' => $invoice->created_by ?? auth()->id(),
         ];
     }
@@ -679,7 +677,7 @@ class PurchaseInvoiceService
                 'exchange_rate' => $invoice->exchange_rate,
                 'debit' => $lines === [] ? $purchaseAmount : $remaining,
                 'credit' => 0,
-                'description' => __('Purchase invoice') . ' ' . $invoice->reference_no,
+                'description' => __('Purchase invoice').' '.$invoice->reference_no,
                 'created_by' => $invoice->created_by ?? auth()->id(),
             ];
         }
@@ -692,7 +690,7 @@ class PurchaseInvoiceService
                 'exchange_rate' => $invoice->exchange_rate,
                 'debit' => $invoice->tax_amount,
                 'credit' => 0,
-                'description' => __('Purchase invoice tax') . ' ' . $invoice->reference_no,
+                'description' => __('Purchase invoice tax').' '.$invoice->reference_no,
                 'created_by' => $invoice->created_by ?? auth()->id(),
             ];
         }
@@ -704,7 +702,7 @@ class PurchaseInvoiceService
             'exchange_rate' => $invoice->exchange_rate,
             'debit' => 0,
             'credit' => $invoice->total_amount,
-            'description' => __('Purchase invoice payable') . ' ' . $invoice->reference_no,
+            'description' => __('Purchase invoice payable').' '.$invoice->reference_no,
             'created_by' => $invoice->created_by ?? auth()->id(),
         ];
 
