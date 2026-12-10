@@ -10,10 +10,8 @@ use Modules\Accounting\Entities\GoodsReceipt;
 use Modules\Accounting\Entities\GoodsReceiptItem;
 use Modules\Accounting\Entities\JournalEntry;
 use Modules\Accounting\Entities\PurchaseInvoice;
-use Modules\Accounting\Entities\PurchaseInvoiceItem;
 use Modules\Accounting\Entities\PurchaseOrder;
 use Modules\Accounting\Entities\SalesInvoice;
-use Modules\Accounting\Entities\SalesInvoiceItem;
 use Modules\Accounting\Entities\SalesOrder;
 use Modules\Accounting\Entities\StockMovement;
 use Modules\Accounting\Entities\Warehouse;
@@ -53,14 +51,16 @@ class InvoiceStockService
 
         if ($order) {
             if (! $order->isDirectShipment()) {
-                app(GoodsReceiptService::class)->receiveOutstanding($order, [
+                $receipts = app(GoodsReceiptService::class);
+                // يُستلم ما فوترته الفاتورة فقط، لا كل المتبقي من الطلبية.
+                $receipts->receiveOutstanding($order, [
                     'warehouse_id' => $this->resolveWarehouseId($invoice->warehouse_id ?: $order->warehouse_id),
                     'branch_id' => $invoice->branch_id ?? $order->branch_id,
                     'receipt_date' => $invoice->invoice_date->toDateString(),
                     'supplier_document_no' => $invoice->reference_no,
                     'purchase_invoice_id' => $invoice->id,
                     'notes' => __('Received automatically with purchase invoice :reference', ['reference' => $invoice->reference_no]),
-                ]);
+                ], $receipts->invoiceLimits($order, $invoice));
 
                 $this->trueUpPurchaseInvoice($invoice, $order);
             }
@@ -170,9 +170,11 @@ class InvoiceStockService
     {
         $receipts = app(GoodsReceiptService::class);
 
+        // قيود الفاتورة المخزنية تُلغى قبل عكس حركاتها: عكس تقييم صُرف بعضه يقيّد قيد تصحيح خاصاً
+        // به (StockLedgerService::reverseRevalue) لا يُلغى معها.
+        $this->voidInventoryEntries($invoice, $date);
         // حركات الفاتورة نفسها (ومنها التسوية) اولاً: تسوية نقصت الرصيد تعود قبل عكس الاستلام.
         app(StockLedgerService::class)->reverse($invoice, $date, $invoice->reference_no);
-        $this->voidInventoryEntries($invoice, $date);
 
         GoodsReceipt::query()
             ->where('purchase_invoice_id', $invoice->id)
@@ -214,9 +216,10 @@ class InvoiceStockService
     }
 
     /**
-     * يسوّي الصنف الرئيسي لكل سطر وزن من طلبية على ما استلمته سندات الطلبية:
-     * الفرق بالكغم يدخل او يخرج، وما بقي من فرق القيمة يعيد تقييم الرصيد. مبلغ التسوية يقابله
-     * «فروقات اسعار المشتريات» الذي قيّدته الفاتورة؛ وما لم يُطبَّق (بيع قبل الفوترة) يبقى فيه.
+     * كلفة المخزون = سعر الفاتورة (IAS 2): لكل سطر بضاعة من الطلبية يُعاد تقييم ما بقي من طبقات
+     * سندات استلامه بفرق قيمة الفاتورة عن قيمة الاستلام، في مخزن كل طبقة. سطر الوزن يُسوّى كيلو
+     * صنفه الرئيسي اولاً على الوزن الفعلي المفوتر (الفرق بالكغم يدخل او يخرج). مبلغ التسوية يقابله
+     * «فروقات اسعار المشتريات» الذي قيّدته الفاتورة؛ ولا يبقى فيه الا نصيب ما صُرف قبل الفوترة.
      */
     private function trueUpPurchaseInvoice(PurchaseInvoice $invoice, PurchaseOrder $order): void
     {
@@ -227,16 +230,17 @@ class InvoiceStockService
         $date = $invoice->invoice_date->toDateString();
         $byWarehouse = [];
 
-        foreach ($this->orderWeightLines($invoice, 'purchase_order_item_id') as $item) {
+        foreach ($this->orderStockLines($invoice) as $item) {
+            $isWeightLine = $item->pieces->isNotEmpty();
             $lineIds = GoodsReceiptItem::query()->whereIn('goods_receipt_id', $receiptIds)->where('purchase_order_item_id', $item->purchase_order_item_id)->pluck('id');
-            $key = $this->kgKey($item);
+            $key = $isWeightLine ? $this->kgKey($item) : StockKey::product((int) $item->product_id);
             $movements = $this->mainMovements($key, (new GoodsReceipt)->getMorphClass(), $receiptIds->all(), $lineIds->all(), StockMovementType::RECEIPT);
             $receivedKg = round((float) $movements->sum('quantity'), 4);
             $receivedValue = round((float) $movements->sum('total_cost'), 4);
             $warehouseId = (int) ($movements->last()?->warehouse_id ?: ($invoice->warehouse_id ?: $order->warehouse_id));
             $invoicedKg = round((float) $item->quantity, 4);
             $invoicedValue = round((float) $item->line_total * $factor * $rate, 4);
-            $difference = round($invoicedKg - $receivedKg, 4);
+            $difference = $isWeightLine ? round($invoicedKg - $receivedKg, 4) : 0.0;
             $common = $this->trueUpMovement($invoice, $item, $key, $warehouseId, $date);
             $change = 0.0;
 
@@ -254,16 +258,74 @@ class InvoiceStockService
                 $change = (float) $ledger->issue(array_merge($common, ['quantity' => -$difference, 'weight' => -$difference]))->sum('total_cost');
             }
 
+            $byWarehouse[$warehouseId] = round(($byWarehouse[$warehouseId] ?? 0) + $change, 4);
             $residual = round($invoicedValue - $receivedValue - $change, 4);
 
             if ($residual != 0.0) {
-                $change += $ledger->revalue(array_merge($common, ['amount' => $residual, 'movements' => $movements->pluck('id')->all()]));
+                foreach ($this->revaluePerWarehouse($common, $residual, $movements) as $layerWarehouseId => $applied) {
+                    $byWarehouse[$layerWarehouseId] = round(($byWarehouse[$layerWarehouseId] ?? 0) + $applied, 4);
+                }
             }
-
-            $byWarehouse[$warehouseId] = round(($byWarehouse[$warehouseId] ?? 0) + $change, 4);
         }
 
         $this->postTrueUpJournal($invoice, 'PurchaseInvoice', $date, $byWarehouse, InventoryAccounts::PRICE_VARIANCE_KEY);
+    }
+
+    /**
+     * فرق القيمة موزعاً على مخازن حركات الاستلام بنسبة كمياتها، ويُعاد تقييم طبقات كل مخزن فيه
+     * ويُقيَّد على حساب مخزونه (I4). يعيد ما طُبّق فعلاً لكل مخزن.
+     *
+     * @param  Collection<int, StockMovement>  $movements
+     * @return array<int, float>
+     */
+    private function revaluePerWarehouse(array $common, float $amount, Collection $movements): array
+    {
+        $groups = $movements->filter(fn (StockMovement $movement) => (float) $movement->quantity > 0)->groupBy('warehouse_id');
+        $total = (float) $movements->sum('quantity');
+
+        if ($groups->isEmpty() || $total <= 0) {
+            return [];
+        }
+
+        $ledger = app(StockLedgerService::class);
+        $last = $groups->keys()->last();
+        $left = $amount;
+        $applied = [];
+
+        foreach ($groups as $warehouseId => $group) {
+            $share = $warehouseId === $last ? $left : round($amount * (float) $group->sum('quantity') / $total, 4);
+            $left = round($left - $share, 4);
+
+            $applied[(int) $warehouseId] = $ledger->revalue(array_merge($common, [
+                'warehouse_id' => (int) $warehouseId,
+                'amount' => $share,
+                'movements' => $group->pluck('id')->all(),
+            ]));
+        }
+
+        return $applied;
+    }
+
+    /**
+     * سطور بضاعة الفاتورة التي جاءت من طلبية: سطر الوزن بقطعه، وسطر الصنف بكميته. الخدمات وسطر
+     * مجموعة سعر بلا قطع لا مخزون لها.
+     */
+    private function orderStockLines(PurchaseInvoice $invoice): Collection
+    {
+        $invoice->loadMissing(['items.product', 'items.pieces']);
+
+        return $invoice->items->filter(function ($item) {
+            if (blank($item->purchase_order_item_id)) {
+                return false;
+            }
+
+            if ($item->pieces->isNotEmpty()) {
+                return true;
+            }
+
+            return ! $item->isPriceGroupLine() && $item->product && ! $item->product->isService()
+                && ($item->line_type ?? null) !== ItemType::SERVICE->value;
+        })->values();
     }
 
     /**

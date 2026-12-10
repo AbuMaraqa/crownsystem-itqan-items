@@ -566,6 +566,7 @@
     "Sales Returns": "مردودات المبيعات",
     "Sales Return": "مردود مبيعات",
     "Invoice Adjustment": "تسوية فاتورة",
+    "Negative stock settlement": "تسوية الرصيد السالب",
     "Sales Return Details": "تفاصيل مردود المبيعات",
     "Add Sales Return": "إضافة مردود مبيعات",
     "Sales Return Items": "أصناف مردود المبيعات",
@@ -1497,5 +1498,18 @@
     "Sales invoice due": "استحقاق فاتورة بيع",
     "Purchase invoice due": "استحقاق فاتورة شراء",
     "Incoming cheque due": "استحقاق شيك وارد",
-    "Outgoing cheque due": "استحقاق شيك صادر"
+    "Outgoing cheque due": "استحقاق شيك صادر",
+    "Revaluation reversal": "عكس إعادة التقييم",
+    "This purchase order already has a posted purchase invoice; no further goods can be received on it.": "لهذه الطلبية فاتورة شراء مرحّلة؛ فلا يُستلم عليها سند جديد.",
+    "This purchase order has draft goods receipts. Post or delete them before posting its invoice.": "لهذه الطلبية سندات استلام مسودة. رحّلها أو احذفها قبل ترحيل فاتورتها.",
+    "Every goods line of an order invoice must come from that order; only services can be added.": "كل سطر بضاعة في فاتورة الطلبية يجب أن يكون من سطور الطلبية نفسها؛ ولا يُضاف إليها إلا الخدمات.",
+    ":item does not match its purchase order line.": ":item لا يطابق سطره في طلبية الشراء.",
+    ":item: invoiced quantity (:quantity) exceeds the ordered quantity (:ordered).": ":item: الكمية المفوترة (:quantity) تتجاوز الكمية المطلوبة (:ordered).",
+    ":item: invoiced quantity (:quantity) is less than the received quantity (:received).": ":item: الكمية المفوترة (:quantity) أقل من الكمية المستلمة (:received).",
+    "This document has a posted journal entry; cancel the document instead of deleting it.": "لهذا المستند قيد مرحّل؛ ألغِ المستند بدل حذفه.",
+    ":item has been received and cannot be removed from the order.": "استُلم :item فلا يُحذف من الطلبية.",
+    ":item has been received; its item cannot be changed.": "استُلم :item فلا يتغير صنفه.",
+    ":item: the quantity cannot be less than what was received (:received).": ":item: لا تقل الكمية عن المستلم (:received).",
+    "A cancelled or ready-for-invoicing consolidated purchase order cannot be edited.": "لا تُعدَّل طلبية الشراء التجميعية الملغاة أو الجاهزة للفوترة.",
+    "Production Order Reopen": "إعادة فتح أمر إنتاج"
 }
