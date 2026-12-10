@@ -113,17 +113,15 @@ class PurchaseOrderService
 
     public function canConfirm(PurchaseOrder $order): bool
     {
-        return $order->status === PurchaseOrderStatus::DRAFT;
+        return isset($order->statusSteps()['confirm']);
     }
 
     /**
-     * «تم التسليم للزبون» يدوياً للشحن المباشر فقط؛ طلبية المخزن تُستلم بسند استلام حتى تدخل
-     * كمياتها المخزون.
+     * «تم التسليم للزبون» يدوياً: الشرط في PurchaseOrder::statusSteps().
      */
     public function canMarkReceived(PurchaseOrder $order): bool
     {
-        return $order->isDirectShipment()
-            && in_array($order->status, [PurchaseOrderStatus::DRAFT, PurchaseOrderStatus::CONFIRMED], true);
+        return isset($order->statusSteps()['receive']);
     }
 
     public function canCreateGoodsReceipt(PurchaseOrder $order): bool

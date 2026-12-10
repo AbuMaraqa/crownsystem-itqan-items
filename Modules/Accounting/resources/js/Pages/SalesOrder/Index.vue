@@ -18,7 +18,8 @@ import { route } from '@/lib/route';
 import { createdByColumn } from '@/lib/tableColumns';
 import type { TableColumn, TableFilter, TablePayload } from '@/types/table';
 
-import type { StatusBadge } from '../parts/statusBadge';
+import type { StatusBadge, StatusStep } from '../parts/statusBadge';
+import StatusMenu from '../parts/StatusMenu.vue';
 import type { Option, UserCellData } from '../parts/types';
 
 defineOptions({ layout: AdminLayout });
@@ -39,6 +40,8 @@ interface OrderRow {
     total_amount: string;
     total_amount_full: string;
     status: StatusBadge | null;
+    /** The statuses this user may move the row to from the list. */
+    status_steps: StatusStep[];
     notes: string | null;
     deleted: boolean;
     editable: boolean;
@@ -192,7 +195,7 @@ async function remove(row: OrderRow): Promise<void> {
         <template #cell-currency="{ row }"><span dir="ltr">{{ row.currency ?? '-' }}</span></template>
         <template #cell-total_amount="{ row }"><span dir="ltr" class="tabular">{{ row.total_amount }}</span></template>
         <template #cell-status="{ row }">
-            <Badge v-if="row.status" :tone="row.status.tone" dot>{{ row.status.label }}</Badge>
+            <StatusMenu :status="row.status" :steps="row.status_steps" :title="row.reference_no" />
         </template>
         <template #empty>
             <Button v-if="can('Sales Order Create')" variant="primary" :href="route('accounting.sales-orders.add')">{{ t('Add Sales Order') }}</Button>

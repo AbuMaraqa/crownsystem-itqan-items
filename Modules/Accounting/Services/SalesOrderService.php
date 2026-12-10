@@ -376,8 +376,13 @@ class SalesOrderService
                 throw new DomainException(__('This sales order has posted delivery notes. Cancel them first.'));
             }
 
-            if ($status !== SalesOrderStatus::CANCELLED && ($order->items->isEmpty() || (float) $order->total_amount <= 0)) {
+            if ($status !== SalesOrderStatus::CANCELLED && $order->items->isEmpty()) {
                 throw new DomainException(__('Sales order must have at least one item.'));
+            }
+
+            // اصناف بلا سعر (صفر) تجعل الاجمالي صفراً: رسالة خاصة بدل «لا اصناف».
+            if ($status !== SalesOrderStatus::CANCELLED && (float) $order->total_amount <= 0) {
+                throw new DomainException(__('Sales order total must be greater than zero. Enter the prices of its items.'));
             }
 
             $order->update(array_merge(['status' => $status->value()], $extra));

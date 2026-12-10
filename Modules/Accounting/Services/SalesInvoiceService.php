@@ -786,8 +786,12 @@ class SalesInvoiceService
             throw new DomainException(__('Sales order already has a sales invoice.'));
         }
 
-        if ($order->items->isEmpty() || (float) $order->total_amount <= 0) {
+        if ($order->items->isEmpty()) {
             throw new DomainException(__('Sales order must have at least one item.'));
+        }
+
+        if ((float) $order->total_amount <= 0) {
+            throw new DomainException(__('Sales order total must be greater than zero. Enter the prices of its items.'));
         }
     }
 

@@ -234,6 +234,25 @@ class SalesOrder extends Model implements HasMedia
         return ! in_array($this->status, [SalesOrderStatus::INVOICED, SalesOrderStatus::CANCELLED], true);
     }
 
+    /**
+     * الحالات التي تنتقل اليها الطلبية يدوياً (من القائمة او صفحتها): اسم المسار => الحالة.
+     * «مفوترة» ليست هنا لانها تأتي من انشاء فاتورة البيع.
+     *
+     * @return array<string, SalesOrderStatus>
+     */
+    public function statusSteps(): array
+    {
+        if (! $this->canBeEdited()) {
+            return [];
+        }
+
+        return array_filter([
+            'confirm' => $this->status === SalesOrderStatus::DRAFT ? SalesOrderStatus::CONFIRMED : null,
+            'prepare' => in_array($this->status, [SalesOrderStatus::DRAFT, SalesOrderStatus::CONFIRMED], true) ? SalesOrderStatus::PREPARING : null,
+            'cancel' => SalesOrderStatus::CANCELLED,
+        ]);
+    }
+
     public function canBeDeleted(): bool
     {
         $hasInvoices = $this->relationLoaded('salesInvoices')

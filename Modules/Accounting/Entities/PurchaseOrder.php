@@ -186,6 +186,26 @@ class PurchaseOrder extends Model implements HasMedia
         return ! in_array($this->status, [PurchaseOrderStatus::INVOICED, PurchaseOrderStatus::CANCELLED], true);
     }
 
+    /**
+     * الحالات التي تنتقل اليها الطلبية يدوياً (من القائمة او صفحتها): اسم المسار => الحالة.
+     * «تم التسليم للزبون» يدوياً للشحن المباشر فقط؛ طلبية المخزن تُستلم بسند استلام حتى تدخل
+     * كمياتها المخزون. «مفوترة» تأتي من انشاء فاتورة الشراء.
+     *
+     * @return array<string, PurchaseOrderStatus>
+     */
+    public function statusSteps(): array
+    {
+        if (! $this->canBeEdited()) {
+            return [];
+        }
+
+        return array_filter([
+            'confirm' => $this->status === PurchaseOrderStatus::DRAFT ? PurchaseOrderStatus::CONFIRMED : null,
+            'receive' => $this->isDirectShipment() && in_array($this->status, [PurchaseOrderStatus::DRAFT, PurchaseOrderStatus::CONFIRMED], true) ? PurchaseOrderStatus::RECEIVED : null,
+            'cancel' => PurchaseOrderStatus::CANCELLED,
+        ]);
+    }
+
     public function canBeDeleted(): bool
     {
         $hasInvoices = $this->relationLoaded('purchaseInvoices')

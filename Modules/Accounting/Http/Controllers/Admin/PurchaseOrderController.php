@@ -84,6 +84,11 @@ class PurchaseOrderController extends Controller
                     'items_count' => $order->items_count,
                     'total_amount' => number_format((float) $order->total_amount, 2),
                     'status' => StatusBadge::of($order->status),
+                    'status_steps' => $order->trashed() ? [] : StatusBadge::steps($order->statusSteps(), 'accounting.purchase-orders', $order->id, [
+                        'confirm' => 'Purchase Order Confirm',
+                        'receive' => 'Purchase Order Receive',
+                        'cancel' => 'Purchase Order Cancel',
+                    ]),
                     'notes' => $order->notes,
                     'deleted' => $order->trashed(),
                     'editable' => ! $order->trashed() && $order->canBeEdited(),

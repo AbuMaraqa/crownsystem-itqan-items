@@ -38,6 +38,25 @@ final class StatusBadge
         ];
     }
 
+    /**
+     * قائمة تغيير الحالة من جدول المستندات (StatusMenu.vue): كل خطوة من statusSteps() للنموذج
+     * يملك المستخدم صلاحيتها = شارة الحالة الهدف + رابط مسارها `{routes}.{action}`.
+     *
+     * @param  array<string, HasLabel>  $steps  اسم المسار => الحالة الهدف
+     * @param  array<string, string>  $permissions  اسم المسار => الصلاحية
+     * @return list<array{label: string, tone: string, url: string}>
+     */
+    public static function steps(array $steps, string $routes, int $id, array $permissions): array
+    {
+        $user = auth()->user();
+
+        return collect($steps)
+            ->filter(fn (HasLabel $status, string $action) => $user?->can($permissions[$action] ?? '') ?? false)
+            ->map(fn (HasLabel $status, string $action) => [...self::of($status), 'url' => route("{$routes}.{$action}", $id)])
+            ->values()
+            ->all();
+    }
+
     public static function tone(string|array|null $color): string
     {
         return is_string($color) ? (self::TONES[$color] ?? 'neutral') : 'neutral';

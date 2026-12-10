@@ -284,6 +284,41 @@ class SalesOrderPagesTest extends TestCase
         $this->assertSame(SalesOrderStatus::DRAFT, $order->refresh()->status);
     }
 
+    public function test_the_list_offers_the_next_statuses_the_user_may_set(): void
+    {
+        $order = $this->draftOrder();
+
+        $this->get(route('accounting.sales-orders.index'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('table.data.0.status_steps', 3)
+                ->where('table.data.0.status_steps.0.label', SalesOrderStatus::CONFIRMED->getLabel())
+                ->where('table.data.0.status_steps.0.url', route('accounting.sales-orders.confirm', $order->id))
+                ->where('table.data.0.status_steps.1.label', SalesOrderStatus::PREPARING->getLabel())
+                ->where('table.data.0.status_steps.2.tone', 'danger'));
+
+        // قيد التجهيز: يبقى الالغاء فقط.
+        $this->post(route('accounting.sales-orders.prepare', $order->id))->assertSessionHas('success');
+        $this->get(route('accounting.sales-orders.index'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('table.data.0.status_steps', 1)
+                ->where('table.data.0.status_steps.0.label', SalesOrderStatus::CANCELLED->getLabel()));
+
+        // بلا صلاحية الالغاء لا خطوات.
+        $this->signIn(['Sales Order View List', 'Sales Order Confirm']);
+        $this->get(route('accounting.sales-orders.index'))
+            ->assertInertia(fn (Assert $page) => $page->where('table.data.0.status_steps', []));
+    }
+
+    public function test_a_zero_total_order_is_refused_with_its_own_message(): void
+    {
+        $order = $this->draftOrder();
+        $order->update(['total_amount' => 0]);
+
+        $this->post(route('accounting.sales-orders.confirm', $order->id))
+            ->assertSessionHas('error', __('Sales order total must be greater than zero. Enter the prices of its items.'));
+        $this->assertSame(SalesOrderStatus::DRAFT, $order->refresh()->status);
+    }
+
     /* ---------- سطر مجموعة السعر (المرحلة 2): «الوبين — أبيض» وقطعه ألوان مقاطعه ---------- */
 
     public function test_a_price_group_line_saves_reopens_confirms_and_reserves_its_colour_pieces(): void
