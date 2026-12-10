@@ -11,13 +11,14 @@ use Modules\Accounting\Entities\Account;
 use Modules\Accounting\Entities\AccountingPeriod;
 use Modules\Accounting\Entities\CurrencyExchangeRate;
 use Modules\Accounting\Entities\FiscalYear;
-use Modules\Accounting\Entities\JournalEntry;
 use Modules\Accounting\Entities\GoodsReceipt;
+use Modules\Accounting\Entities\JournalEntry;
 use Modules\Accounting\Entities\JournalLine;
 use Modules\Accounting\Entities\PaymentVoucher;
 use Modules\Accounting\Entities\PurchaseInvoice;
 use Modules\Accounting\Entities\PurchaseOrder;
 use Modules\Accounting\Entities\PurchaseReturn;
+use Modules\Accounting\Entities\StockCostLayer;
 use Modules\Accounting\Entities\StockMovement;
 use Modules\Accounting\Entities\Warehouse;
 use Modules\Accounting\Enums\AccountingPaymentMethod;
@@ -34,7 +35,10 @@ use Modules\Accounting\Services\InventoryAccounts;
 use Modules\Accounting\Services\PaymentAllocationService;
 use Modules\Accounting\Services\PaymentVoucherService;
 use Modules\Accounting\Services\PurchaseInvoiceService;
+use Modules\Accounting\Services\PurchaseOrderService;
+use Modules\Accounting\Services\PurchaseQuotationService;
 use Modules\Accounting\Services\PurchaseReturnService;
+use Modules\Accounting\Services\StockAdjustmentService;
 use Modules\Accounting\Services\StockLedgerService;
 use Modules\Core\Entities\Currency;
 use Modules\Core\Entities\User;
@@ -98,7 +102,10 @@ class PurchaseLedgerCycleTest extends TestCase
 
     // ------------------------------------------------------------ invoice ↔ GRNI
 
-    public function test_invoice_below_the_order_value_posts_with_a_credit_price_variance(): void
+    // IAS 2: كلفة المخزون = سعر الفاتورة. فرق السعر يعيد تقييم طبقات الاستلام الباقية، ولا يبقى في
+    // «فروقات اسعار المشتريات» (5115) الا نصيب ما صُرف قبل الفاتورة. (كان الاختباران يثبتان الفرق
+    // كله في 5115 والمخزون بسعر الطلبية: خلل C1.)
+    public function test_invoice_below_the_order_value_revalues_the_received_stock(): void
     {
         $product = $this->product('زاوية', 'P1');
         $order = $this->purchaseOrder([[$product, 10, 25]]);
@@ -108,13 +115,14 @@ class PurchaseLedgerCycleTest extends TestCase
 
         $this->assertSame(PurchaseInvoiceStatus::POSTED, $invoice->status);
         $this->assertSame(0.0, $this->balance($this->account('2125')));
-        $this->assertSame(-50.0, $this->balance($this->account('5115')));
+        $this->assertSame(0.0, $this->balance($this->account('5115')));
         $this->assertSame(-200.0, $this->balance($this->supplierAccount()));
-        $this->assertSame(250.0, $this->balance($this->warehouseAccount()));
+        $this->assertSame(200.0, $this->balance($this->warehouseAccount()));
+        $this->assertSame(200.0, $this->layersValue($product));
         $this->assertJournalLinesAreOneSided($invoice);
     }
 
-    public function test_invoice_above_the_order_value_posts_with_a_debit_price_variance(): void
+    public function test_invoice_above_the_order_value_revalues_the_received_stock(): void
     {
         $product = $this->product('حلق', 'P2');
         $order = $this->purchaseOrder([[$product, 10, 25]]);
@@ -123,9 +131,265 @@ class PurchaseLedgerCycleTest extends TestCase
         $invoice = $this->postInvoiceForOrder($order, 30);
 
         $this->assertSame(0.0, $this->balance($this->account('2125')));
-        $this->assertSame(50.0, $this->balance($this->account('5115')));
+        $this->assertSame(0.0, $this->balance($this->account('5115')));
         $this->assertSame(-300.0, $this->balance($this->supplierAccount()));
+        $this->assertSame(300.0, $this->balance($this->warehouseAccount()));
+        $this->assertSame(300.0, $this->layersValue($product));
         $this->assertJournalLinesAreOneSided($invoice);
+    }
+
+    public function test_only_the_share_consumed_before_the_invoice_stays_in_the_price_variance(): void
+    {
+        $product = $this->product('مقطع', 'P13');
+        $order = $this->purchaseOrder([[$product, 10, 25]]);
+        $this->postReceipt($order, 10);
+        $this->adjustOut($product, 4); // 4 × 25 = 100 على «عجز وزيادة المخزون»
+
+        $this->postInvoiceForOrder($order, 30);
+
+        // الباقي 6 يُعاد تقييمه 6 × 5 = 30؛ نصيب الـ 4 المصروفة (20) يبقى في 5115.
+        $this->assertSame(20.0, $this->balance($this->account('5115')));
+        $this->assertSame(180.0, $this->balance($this->warehouseAccount()));
+        $this->assertSame(180.0, $this->layersValue($product));
+        $this->assertSame(0.0, $this->balance($this->account('2125')));
+    }
+
+    public function test_a_receipt_valued_at_zero_is_revalued_by_the_invoice_not_expensed(): void
+    {
+        // طلبية بلا سعر لصنف لم يُشترَ قبل: السند بقيمة صفر.
+        $product = $this->product('مسكة', 'P14');
+        $order = $this->purchaseOrder([[$product, 10, 0]]);
+        $receipt = $this->postReceipt($order, 10);
+        $this->assertSame(0.0, (float) $receipt->total_cost);
+
+        $this->postInvoiceForOrder($order, 20);
+
+        $this->assertSame(200.0, $this->balance($this->warehouseAccount()));
+        $this->assertSame(200.0, $this->layersValue($product));
+        $this->assertSame(0.0, $this->balance($this->account('5110')));
+        $this->assertSame(0.0, $this->balance($this->account('5115')));
+        $this->assertSame(-200.0, $this->balance($this->supplierAccount()));
+    }
+
+    public function test_cancelling_a_revalued_invoice_after_part_was_sold_keeps_stock_and_ledger_equal(): void
+    {
+        $product = $this->product('بروفيل', 'P15');
+        $order = $this->purchaseOrder([[$product, 10, 25]]);
+        $this->postReceipt($order, 10);
+        $invoice = $this->postInvoiceForOrder($order, 30);
+        $this->adjustOut($product, 4); // 4 × 30 = 120
+
+        app(PurchaseInvoiceService::class)->cancel($invoice);
+
+        // الباقي 6 يعود الى سعر الاستلام 25؛ نصيب الـ 4 المصروفة من اعادة التقييم (20) يُردّ من
+        // تكلفة البضاعة المباعة فيبقى حساب المخزن = قيمة طبقاته.
+        $this->assertSame(150.0, $this->layersValue($product));
+        $this->assertSame(150.0, $this->balance($this->warehouseAccount()));
+        $this->assertSame(250.0, -$this->balance($this->account('2125')));
+    }
+
+    // ------------------------------------------------------------ order-linked invoice lines (C4)
+
+    public function test_order_invoice_lines_must_belong_to_the_same_order(): void
+    {
+        $product = $this->product('زاوية', 'P16');
+        $order = $this->purchaseOrder([[$product, 10, 25]]);
+        $other = $this->purchaseOrder([[$product, 10, 25]]);
+
+        $this->assertCancelFails(fn () => app(PurchaseInvoiceService::class)->create($this->orderInvoiceData($order, [
+            ['purchase_order_item_id' => $other->items()->first()->id, 'product_id' => $product->id, 'quantity' => 10, 'unit_price' => 25],
+        ])));
+        // صنف بضاعة بلا سطر طلبية لا يدخل المخزون مع فاتورة الطلبية.
+        $this->assertCancelFails(fn () => app(PurchaseInvoiceService::class)->create($this->orderInvoiceData($order, [
+            ['product_id' => $product->id, 'quantity' => 10, 'unit_price' => 25],
+        ])));
+    }
+
+    public function test_order_invoice_quantity_cannot_exceed_the_ordered_quantity(): void
+    {
+        $product = $this->product('زاوية', 'P17');
+        $order = $this->purchaseOrder([[$product, 10, 25]]);
+
+        $this->assertCancelFails(fn () => app(PurchaseInvoiceService::class)->create($this->orderInvoiceData($order, [
+            ['purchase_order_item_id' => $order->items()->first()->id, 'product_id' => $product->id, 'quantity' => 12, 'unit_price' => 25],
+        ])));
+    }
+
+    public function test_a_partial_order_invoice_receives_only_the_invoiced_quantity(): void
+    {
+        $product = $this->product('زاوية', 'P18');
+        $order = $this->purchaseOrder([[$product, 10, 25]]);
+        $service = app(PurchaseInvoiceService::class);
+
+        $service->post($service->create($this->orderInvoiceData($order, [
+            ['purchase_order_item_id' => $order->items()->first()->id, 'product_id' => $product->id, 'quantity' => 6, 'unit_price' => 25],
+        ])));
+
+        $this->assertSame(6.0, app(StockLedgerService::class)->onHand($product->id));
+        $this->assertSame(150.0, $this->balance($this->warehouseAccount()));
+        $this->assertSame(0.0, $this->balance($this->account('2125')));
+        $this->assertSame(0.0, $this->balance($this->account('5115')));
+    }
+
+    public function test_an_order_invoice_cannot_bill_less_than_was_received(): void
+    {
+        $product = $this->product('زاوية', 'P19');
+        $order = $this->purchaseOrder([[$product, 10, 25]]);
+        $this->postReceipt($order, 8);
+        $service = app(PurchaseInvoiceService::class);
+        $invoice = $service->create($this->orderInvoiceData($order, [
+            ['purchase_order_item_id' => $order->items()->first()->id, 'product_id' => $product->id, 'quantity' => 6, 'unit_price' => 25],
+        ]));
+
+        $this->assertCancelFails(fn () => $service->post($invoice));
+        $this->assertSame(PurchaseInvoiceStatus::DRAFT, $invoice->refresh()->status);
+    }
+
+    public function test_an_order_with_a_draft_receipt_is_not_invoiced_until_the_receipt_is_posted_or_deleted(): void
+    {
+        $product = $this->product('زاوية', 'P20');
+        $order = $this->purchaseOrder([[$product, 10, 25]]);
+        $service = app(GoodsReceiptService::class);
+        $draft = $service->create([
+            'purchase_order_id' => $order->id,
+            'receipt_date' => now()->toDateString(),
+            'items' => [['purchase_order_item_id' => $order->items()->first()->id, 'quantity' => 4]],
+        ]);
+        $invoices = app(PurchaseInvoiceService::class);
+        $invoice = $invoices->createFromOrder($order);
+
+        $this->assertCancelFails(fn () => $invoices->post($invoice));
+
+        $service->post($draft);
+        $invoices->post($invoice->refresh());
+        $this->assertSame(10.0, app(StockLedgerService::class)->onHand($product->id));
+        $this->assertSame(0.0, $this->balance($this->account('2125')));
+    }
+
+    // ------------------------------------------------------------ received order lines (C3)
+
+    public function test_a_received_order_line_cannot_be_removed_reproducted_or_reduced_below_received(): void
+    {
+        $product = $this->product('زاوية', 'P21');
+        $other = $this->product('حلق', 'P22');
+        $order = $this->purchaseOrder([[$product, 10, 25]]);
+        $line = $order->items()->first();
+        $this->postReceipt($order, 6);
+        $service = app(PurchaseOrderService::class);
+        $data = fn (array $items) => ['client_id' => $this->supplier->id, 'warehouse_id' => $this->warehouse->id, 'order_date' => now()->toDateString(), 'items' => $items];
+
+        $this->assertCancelFails(fn () => $service->update($order->refresh(), $data([
+            ['product_id' => $other->id, 'quantity' => 3, 'unit_price' => 10],
+        ])));
+        $this->assertCancelFails(fn () => $service->update($order->refresh(), $data([
+            ['id' => $line->id, 'product_id' => $other->id, 'quantity' => 10, 'unit_price' => 25],
+        ])));
+        $this->assertCancelFails(fn () => $service->update($order->refresh(), $data([
+            ['id' => $line->id, 'product_id' => $product->id, 'quantity' => 5, 'unit_price' => 25],
+        ])));
+
+        // لا يُنقص دون ما في سند مسودة ايضاً.
+        app(GoodsReceiptService::class)->create([
+            'purchase_order_id' => $order->id,
+            'receipt_date' => now()->toDateString(),
+            'items' => [['purchase_order_item_id' => $line->id, 'quantity' => 2]],
+        ]);
+        $this->assertCancelFails(fn () => $service->update($order->refresh(), $data([
+            ['id' => $line->id, 'product_id' => $product->id, 'quantity' => 7, 'unit_price' => 25],
+        ])));
+
+        $service->update($order->refresh(), $data([['id' => $line->id, 'product_id' => $product->id, 'quantity' => 12, 'unit_price' => 25]]));
+        $this->assertSame(12.0, (float) $line->refresh()->quantity);
+    }
+
+    // ------------------------------------------------------------ rates, dates and locks
+
+    public function test_a_foreign_currency_receipt_is_valued_at_the_receipt_date_rate(): void
+    {
+        [$usd, $quotedDate, $receiptDate] = $this->usdWithTwoRates(3.5, 3.6);
+        $product = $this->product('مستورد', 'P23');
+        $order = $this->purchaseOrder([[$product, 10, 0]]);
+        $quotation = app(PurchaseQuotationService::class)->createFromOrder($order, [
+            'quotation_date' => $quotedDate,
+            'currency_id' => $usd->id,
+            'items' => [['purchase_order_item_id' => $order->items()->first()->id, 'unit_price' => 10]],
+        ]);
+        app(PurchaseQuotationService::class)->approve($quotation);
+
+        $service = app(GoodsReceiptService::class);
+        $receipt = $service->post($service->create([
+            'purchase_order_id' => $order->id,
+            'receipt_date' => $receiptDate,
+            'items' => [['purchase_order_item_id' => $order->items()->first()->id, 'quantity' => 10]],
+        ]));
+
+        // 10 × 10 دولار بسعر يوم الاستلام 3.6، لا سعر العرض 3.5.
+        $this->assertSame(360.0, (float) $receipt->total_cost);
+        $this->assertSame(-360.0, $this->balance($this->account('2125')));
+    }
+
+    public function test_a_goods_receipt_cancel_reverses_stock_and_journal_on_one_date(): void
+    {
+        $date = $this->openLastMonth();
+        $product = $this->product('زاوية', 'P24');
+        $order = $this->purchaseOrder([[$product, 5, 10]]);
+        $service = app(GoodsReceiptService::class);
+        $receipt = $service->post($service->create([
+            'purchase_order_id' => $order->id,
+            'receipt_date' => $date,
+            'items' => [['purchase_order_item_id' => $order->items()->first()->id, 'quantity' => 5]],
+        ]));
+
+        $service->cancel($receipt);
+
+        $reversal = StockMovement::query()->where('type', StockMovementType::REVERSAL->value)->sole();
+        $entry = JournalEntry::query()->where('reversal_of_entry_id', $receipt->journal_entry_id)->sole();
+        $this->assertSame($date, $reversal->movement_date->toDateString());
+        $this->assertSame($date, $entry->entry_date->toDateString());
+    }
+
+    public function test_stale_draft_models_cannot_change_a_posted_document(): void
+    {
+        $product = $this->product('زاوية', 'P25');
+        $order = $this->purchaseOrder([[$product, 5, 10]]);
+        $receipts = app(GoodsReceiptService::class);
+        $staleReceipt = $receipts->create([
+            'purchase_order_id' => $order->id,
+            'receipt_date' => now()->toDateString(),
+            'items' => [['purchase_order_item_id' => $order->items()->first()->id, 'quantity' => 5]],
+        ]);
+        $receipts->post(GoodsReceipt::query()->findOrFail($staleReceipt->id));
+
+        $this->assertCancelFails(fn () => $receipts->delete($staleReceipt));
+        $this->assertCancelFails(fn () => $receipts->update($staleReceipt, ['items' => [['purchase_order_item_id' => $order->items()->first()->id, 'quantity' => 1]]]));
+        $this->assertSame(1, GoodsReceipt::query()->whereKey($staleReceipt->id)->count());
+
+        $invoices = app(PurchaseInvoiceService::class);
+        $staleInvoice = $invoices->createFromOrder($order);
+        $invoices->post(PurchaseInvoice::query()->findOrFail($staleInvoice->id));
+
+        $this->assertCancelFails(fn () => $invoices->delete($staleInvoice));
+        $this->assertCancelFails(fn () => $invoices->update($staleInvoice, $this->orderInvoiceData($order, [
+            ['purchase_order_item_id' => $order->items()->first()->id, 'product_id' => $product->id, 'quantity' => 5, 'unit_price' => 1],
+        ])));
+        $this->assertSame(JournalEntryStatus::POSTED, $staleInvoice->refresh()->journalEntry->status);
+        $this->assertSame(50.0, (float) $staleInvoice->total_amount);
+
+        $returns = app(PurchaseReturnService::class);
+        $staleReturn = $this->createReturn($staleInvoice, 1);
+        $returns->post(PurchaseReturn::query()->findOrFail($staleReturn->id));
+
+        $this->assertCancelFails(fn () => $returns->delete($staleReturn));
+        $this->assertCancelFails(fn () => $returns->update($staleReturn, ['items' => [['purchase_invoice_item_id' => $staleInvoice->items()->first()->id, 'quantity' => 2]]]));
+        $this->assertSame(1, PurchaseReturn::query()->whereKey($staleReturn->id)->count());
+
+        $staleOrder = $this->purchaseOrder([[$product, 5, 10]]);
+        app(PurchaseOrderService::class)->cancel(PurchaseOrder::query()->findOrFail($staleOrder->id));
+        $this->assertCancelFails(fn () => app(PurchaseOrderService::class)->update($staleOrder, [
+            'client_id' => $this->supplier->id, 'order_date' => now()->toDateString(),
+            'items' => [['product_id' => $product->id, 'quantity' => 1, 'unit_price' => 1]],
+        ]));
+        $this->assertSame(5.0, (float) $staleOrder->items()->first()->quantity);
     }
 
     public function test_invoice_clears_grni_by_the_received_cost_not_the_ordered_value(): void
@@ -316,11 +580,12 @@ class PurchaseLedgerCycleTest extends TestCase
         $this->assertSame(PurchaseReturnStatus::POSTED, $return->status);
         $this->assertSame(120.0, (float) $return->total_amount);
         $this->assertSame(6.0, app(StockLedgerService::class)->onHand($product->id));
-        $this->assertSame(25.0, (float) $return->items->first()->unit_cost);
+        // الطبقات أُعيد تقييمها بسعر الفاتورة (C1)، فالمرتجع يخرج بـ 30 بلا فرق سعر.
+        $this->assertSame(30.0, (float) $return->items->first()->unit_cost);
         $this->assertSame(1, StockMovement::query()->where('type', StockMovementType::PURCHASE_RETURN->value)->count());
 
-        $this->assertSame(150.0, $this->balance($this->warehouseAccount()));
-        $this->assertSame(30.0, $this->balance($this->account('5115'))); // 50 − 20
+        $this->assertSame(180.0, $this->balance($this->warehouseAccount()));
+        $this->assertSame(0.0, $this->balance($this->account('5115')));
         $this->assertSame(-180.0, $this->balance($this->supplierAccount()));
         $this->assertSame(0.0, $this->balance($this->account('5110')));
 
@@ -445,6 +710,50 @@ class PurchaseLedgerCycleTest extends TestCase
             'currency_id' => $this->currency->id,
             'items' => [['purchase_order_item_id' => $item->id, 'product_id' => $item->product_id, 'quantity' => (float) $item->quantity, 'unit_price' => $price]],
         ]));
+    }
+
+    private function orderInvoiceData(PurchaseOrder $order, array $items): array
+    {
+        return [
+            'purchase_order_id' => $order->id,
+            'client_id' => $this->supplier->id,
+            'warehouse_id' => $this->warehouse->id,
+            'invoice_date' => now()->toDateString(),
+            'currency_id' => $this->currency->id,
+            'items' => $items,
+        ];
+    }
+
+    private function adjustOut(Product $product, float $quantity): void
+    {
+        $service = app(StockAdjustmentService::class);
+        $service->post($service->create([
+            'type' => 'adjustment',
+            'warehouse_id' => $this->warehouse->id,
+            'items' => [['product_id' => $product->id, 'quantity' => -$quantity]],
+        ]));
+    }
+
+    private function layersValue(Product $product): float
+    {
+        return round((float) StockCostLayer::query()->where('product_id', $product->id)->sum('remaining_value'), 4);
+    }
+
+    /**
+     * يفتح فترة الشهر السابق ويعيد تاريخ اوله.
+     */
+    private function openLastMonth(): string
+    {
+        $period = AccountingPeriod::create([
+            'fiscal_year_id' => FiscalYear::query()->value('id'),
+            'name' => 'last month',
+            'starts_at' => now()->subMonthNoOverflow()->startOfMonth()->toDateString(),
+            'ends_at' => now()->subMonthNoOverflow()->endOfMonth()->toDateString(),
+            'status' => AccountingPeriodStatus::OPEN->value(),
+        ]);
+        FiscalYear::query()->update(['starts_at' => $period->starts_at]);
+
+        return $period->starts_at->toDateString();
     }
 
     private function postInvoiceWithoutOrder(array $items, array $extra = []): PurchaseInvoice

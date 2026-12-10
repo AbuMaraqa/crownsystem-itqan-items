@@ -39,6 +39,7 @@ class ConsolidatedPurchaseOrderService
     public function update(ConsolidatedPurchaseOrder $order, array $data): ConsolidatedPurchaseOrder
     {
         return DB::transaction(function () use ($order, $data) {
+            $this->assertEditable($order);
             $items = $this->normalizeItems($data['items'] ?? []);
             $data = $this->normalizeData($data);
             unset($data['reference_no'], $data['created_by']);
@@ -155,6 +156,7 @@ class ConsolidatedPurchaseOrderService
     public function storeItem(ConsolidatedPurchaseOrder $order, array $row): ConsolidatedPurchaseOrderItem
     {
         return DB::transaction(function () use ($order, $row) {
+            $this->assertEditable($order);
             $normalized = $this->normalizeItems([$row]);
 
             if ($normalized === []) {
@@ -186,6 +188,10 @@ class ConsolidatedPurchaseOrderService
         DB::transaction(function () use ($item) {
             $order = $item->consolidatedPurchaseOrder;
 
+            if ($order) {
+                $this->assertEditable($order);
+            }
+
             $item->pieces()->delete();
             $item->delete();
 
@@ -193,6 +199,19 @@ class ConsolidatedPurchaseOrderService
                 $this->recalculateTotals($order);
             }
         });
+    }
+
+    /**
+     * الطلبية الملغاة او الجاهزة للفوترة لا تُعدَّل: بنود الملغاة حُرّرت لطلبيات اخرى، والجاهزة
+     * سُلِّمت للفوترة بكمياتها. الحالة تُقرأ بعد قفل الصف.
+     */
+    private function assertEditable(ConsolidatedPurchaseOrder $order): void
+    {
+        $status = ConsolidatedPurchaseOrder::query()->lockForUpdate()->whereKey($order->id)->first()?->status;
+
+        if (in_array($status, [ConsolidatedPurchaseOrderStatus::CANCELLED, ConsolidatedPurchaseOrderStatus::READY_FOR_INVOICING], true)) {
+            throw new DomainException(__('A cancelled or ready-for-invoicing consolidated purchase order cannot be edited.'));
+        }
     }
 
     /**

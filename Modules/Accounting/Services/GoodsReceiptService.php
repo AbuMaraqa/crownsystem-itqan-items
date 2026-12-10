@@ -42,14 +42,15 @@ class GoodsReceiptService
     {
         return DB::transaction(function () use ($data) {
             $order = $this->receivableOrder((int) ($data['purchase_order_id'] ?? 0));
+            $this->assertNotInvoiced($order);
             $header = $this->normalizeHeader($data, $order);
-            $items = $this->normalizeItems($order, $data['items'] ?? [], null);
+            $items = $this->normalizeItems($order, $data['items'] ?? [], null, $header['receipt_date']);
 
             $header['reference_no'] = app(ReferenceNumberService::class)->generate('goods_receipt', $header['receipt_date'], ['prefix' => 'GRN']);
             $header['status'] = InventoryDocumentStatus::DRAFT->value();
             $header['created_by'] = $data['created_by'] ?? auth()->id();
 
-            $receipt = GoodsReceipt::create(array_merge($header, $this->totals($items, $order, null)));
+            $receipt = GoodsReceipt::create(array_merge($header, $this->totals($items, $order, null, $header['receipt_date'])));
             $this->syncItems($receipt, $items);
 
             return $receipt->refresh()->load(self::RELATIONS);
@@ -58,17 +59,15 @@ class GoodsReceiptService
 
     public function update(GoodsReceipt $receipt, array $data): GoodsReceipt
     {
-        if (! $receipt->canBeEdited()) {
-            throw new DomainException(__('Only draft documents can be updated.'));
-        }
-
         return DB::transaction(function () use ($receipt, $data) {
+            // الحالة تُفحص بعد قفل الصف: نسخة قديمة من المسودة لا تعدّل سنداً رُحِّل.
+            $receipt = $this->lockedDraft($receipt, __('Only draft documents can be updated.'));
             $order = $this->receivableOrder((int) $receipt->purchase_order_id);
             $header = $this->normalizeHeader($data, $order);
-            $items = $this->normalizeItems($order, $data['items'] ?? [], $receipt->id);
+            $items = $this->normalizeItems($order, $data['items'] ?? [], $receipt->id, $header['receipt_date']);
 
             // فاتورة الشراء المرحّلة أقفلت حساب «بضاعة لم تصل فواتيرها» بقيمة هذا السند.
-            $totals = $this->totals($items, $order, $receipt->id);
+            $totals = $this->totals($items, $order, $receipt->id, $header['receipt_date']);
 
             if ($this->orderHasPostedInvoice($order->id) && round($totals['total_cost'] - (float) $receipt->total_cost, 4) != 0.0) {
                 throw new DomainException(__('This receipt is already covered by a posted purchase invoice; its quantities cannot change.'));
@@ -83,18 +82,41 @@ class GoodsReceiptService
 
     public function delete(GoodsReceipt $receipt): void
     {
-        if (! $receipt->canBeEdited()) {
-            throw new DomainException(__('Only draft documents can be deleted.'));
-        }
-
-        if ($this->orderHasPostedInvoice((int) $receipt->purchase_order_id)) {
-            throw new DomainException(__('This receipt is already covered by a posted purchase invoice; post it instead of deleting it.'));
-        }
-
         DB::transaction(function () use ($receipt) {
+            $receipt = $this->lockedDraft($receipt, __('Only draft documents can be deleted.'));
+
+            if ($this->orderHasPostedInvoice((int) $receipt->purchase_order_id)) {
+                throw new DomainException(__('This receipt is already covered by a posted purchase invoice; post it instead of deleting it.'));
+            }
+
             $receipt->items()->delete();
             $receipt->delete();
         });
+    }
+
+    /**
+     * السند مقفولاً ومسودةً بعد القفل؛ والا يُرفض بالرسالة المعطاة.
+     */
+    private function lockedDraft(GoodsReceipt $receipt, string $message): GoodsReceipt
+    {
+        $locked = GoodsReceipt::query()->lockForUpdate()->findOrFail($receipt->id);
+
+        if (! $locked->canBeEdited()) {
+            throw new DomainException($message);
+        }
+
+        return $locked;
+    }
+
+    /**
+     * طلبية لها فاتورة مرحّلة لا يُستلم منها سند جديد: الفاتورة الوحيدة للطلبية استلمت ما فوترته،
+     * والباقي لن تُقفله فاتورة فيبقى في «بضاعة لم تصل فواتيرها».
+     */
+    private function assertNotInvoiced(PurchaseOrder $order): void
+    {
+        if ($this->orderHasPostedInvoice((int) $order->id)) {
+            throw new DomainException(__('This purchase order already has a posted purchase invoice; no further goods can be received on it.'));
+        }
     }
 
     public function post(GoodsReceipt $receipt): GoodsReceipt
@@ -145,7 +167,7 @@ class GoodsReceiptService
             // حركة الصنف الرئيسي لكل سطر وزن: الكغم والقيمة، والقطع بلا قيمة.
             $mainValue = 0.0;
 
-            foreach ($this->mainRows($order, $receipt->items, $receipt->id, true) as $row) {
+            foreach ($this->mainRows($order, $receipt->items, $receipt->id, true, $receipt->receipt_date->toDateString()) as $row) {
                 if ($row['kg'] <= 0) {
                     continue;
                 }
@@ -205,8 +227,10 @@ class GoodsReceiptService
                 throw new DomainException(__('The purchase order of this receipt has a posted purchase invoice. Cancel the invoice first.'));
             }
 
-            app(StockLedgerService::class)->reverse($receipt, now()->toDateString());
-            $this->voidInventoryJournal($receipt, __('Cancellation of').' '.$receipt->reference_no);
+            // تاريخ واحد لعكس المخزون والقيد: تاريخ السند ان كان شهره مفتوحاً، والا اليوم.
+            $date = app(JournalEntryService::class)->postableDate($receipt->receipt_date->toDateString());
+            app(StockLedgerService::class)->reverse($receipt, $date);
+            $this->voidInventoryJournal($receipt, __('Cancellation of').' '.$receipt->reference_no, $date);
 
             $receipt->update([
                 'status' => InventoryDocumentStatus::CANCELLED->value(),
@@ -221,17 +245,19 @@ class GoodsReceiptService
     }
 
     /**
-     * يستلم كل المتبقي من الطلبية بسند واحد مرحّل (عند ترحيل فاتورة الشراء) حتى لا تبقى
-     * بضاعة مفوترة خارج المخزون. يعيد null اذا لم يبقَ شيء؛ سندات المسودة تبقى لمرحّلها.
+     * يستلم ما فوترته فاتورة الشراء ولم يُستلم بعد بسند واحد مرحّل (عند ترحيلها) حتى لا تبقى
+     * بضاعة مفوترة خارج المخزون. $limits (invoiceLimits) = الكمية المفوترة لكل سطر/قطعة؛ بدونها
+     * كل المتبقي. يعيد null اذا لم يبقَ شيء.
+     *
+     * @param  array<string, float|null>|null  $limits
      */
-    public function receiveOutstanding(PurchaseOrder $order, array $header): ?GoodsReceipt
+    public function receiveOutstanding(PurchaseOrder $order, array $header, ?array $limits = null): ?GoodsReceipt
     {
-        $items = $this->outstandingLines($order)
-            ->filter(fn (array $line) => $line['outstanding'] > 0)
+        $items = $this->toReceive($order, $limits, $header['receipt_date'] ?? null)
             ->map(fn (array $line) => [
                 'purchase_order_item_id' => $line['purchase_order_item_id'],
                 'purchase_order_item_piece_id' => $line['purchase_order_item_piece_id'],
-                'quantity' => $line['outstanding'],
+                'quantity' => $line['to_receive'],
             ])
             ->values()
             ->all();
@@ -278,15 +304,81 @@ class GoodsReceiptService
     }
 
     /**
+     * ما يستلمه سند الفاتورة التلقائي من كل سطر: المتبقي، ولا يتجاوز المفوتر ناقص المستلم.
+     *
+     * @param  array<string, float|null>|null  $limits
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function toReceive(PurchaseOrder $order, ?array $limits, ?string $date): Collection
+    {
+        return $this->outstandingLines($order, null, false, $date)
+            ->map(function (array $line) use ($limits) {
+                $limit = $limits === null ? null : ($limits[$line['key']] ?? 0.0);
+                $line['to_receive'] = $limit === null
+                    ? $line['outstanding']
+                    : max(round(min($line['outstanding'], $limit - $line['received']), 4), 0.0);
+
+                return $line;
+            })
+            ->filter(fn (array $line) => $line['to_receive'] > 0)
+            ->values();
+    }
+
+    /**
+     * الكمية المفوترة لكل سطر طلبية في الفاتورة، بمفاتيح outstandingLines: سطر الكمية بكميته،
+     * وقطعة سطر الوزن بعددها. سطر كيلو بلا قطع (الكغم الفعلي قد يخالف الطلبية) بلا حد (null).
+     * سطر طلبية ليس في الفاتورة حده صفر.
+     *
+     * @return array<string, float|null>
+     */
+    public function invoiceLimits(PurchaseOrder $order, PurchaseInvoice $invoice): array
+    {
+        $invoice->loadMissing('items.pieces');
+        $order->loadMissing(['items.product', 'items.pieces']);
+        $limits = [];
+
+        foreach ($invoice->items as $item) {
+            $orderItem = $order->items->firstWhere('id', (int) $item->purchase_order_item_id);
+
+            if (! $orderItem) {
+                continue;
+            }
+
+            if ($orderItem->pieces->isNotEmpty()) {
+                foreach ($item->pieces as $piece) {
+                    if ($piece->purchase_order_item_piece_id) {
+                        $key = 'piece:'.$piece->purchase_order_item_piece_id;
+                        $limits[$key] = round(($limits[$key] ?? 0) + (float) $piece->piece_count, 4);
+                    }
+                }
+
+                continue;
+            }
+
+            $key = 'item:'.$orderItem->id;
+
+            if ($orderItem->product && app(StockLedgerService::class)->storesByWeight($orderItem->product)) {
+                $limits[$key] = null;
+
+                continue;
+            }
+
+            $limits[$key] = round((float) ($limits[$key] ?? 0) + (float) $item->quantity, 4);
+        }
+
+        return $limits;
+    }
+
+    /**
      * سطور الطلبية القابلة للاستلام مع المطلوب والمستلم والمتبقي وكلفة الوحدة.
      *
      * @return Collection<int, array<string, mixed>>
      */
-    public function outstandingLines(PurchaseOrder $order, ?int $exceptReceiptId = null, bool $postedOnly = false): Collection
+    public function outstandingLines(PurchaseOrder $order, ?int $exceptReceiptId = null, bool $postedOnly = false, ?string $date = null): Collection
     {
         $order->loadMissing(['items.product.translations', 'items.pieces.product.translations']);
         $received = $this->receivedQuantities($order, $exceptReceiptId, $postedOnly);
-        $values = $this->lineValues($order);
+        $values = $this->lineValues($order, $date);
         $lines = collect();
 
         foreach ($order->items as $item) {
@@ -371,27 +463,29 @@ class GoodsReceiptService
     /**
      * قيمة بضاعة الطلبية التي تُقيَّد (او ستُقيَّد) دائنةً في «بضاعة لم تصل فواتيرها» بالعملة
      * الاساسية، بكلفة سندات الاستلام نفسها لا بالكمية المطلوبة:
-     * السندات غير الملغاة (المرحّلة والمسودة التي ستُرحَّل) + ما سيستلمه سند الاستلام
-     * التلقائي عند ترحيل الفاتورة (receiveOutstanding).
+     * السندات المرحّلة (سند المسودة يمنع ترحيل الفاتورة، فلا يُحسب) + ما سيستلمه سند الاستلام
+     * التلقائي عند ترحيل الفاتورة (receiveOutstanding بنفس $limits وتاريخ الفاتورة).
      * تستعملها فاتورة الشراء لاقفال الحساب بالقيمة الفعلية فيصبح رصيده صفراً.
+     *
+     * @param  array<string, float|null>|null  $limits
      */
-    public function receivableInventoryValue(PurchaseOrder $order): float
+    public function receivableInventoryValue(PurchaseOrder $order, ?array $limits = null, ?string $date = null): float
     {
         $receipts = (float) GoodsReceipt::query()
             ->where('purchase_order_id', $order->id)
-            ->where('status', '!=', InventoryDocumentStatus::CANCELLED->value())
+            ->where('status', InventoryDocumentStatus::POSTED->value())
             ->sum('total_cost');
 
         $order->unsetRelation('items');
-        $outstanding = $this->outstandingLines($order)->filter(fn (array $line) => $line['outstanding'] > 0);
-        $pending = $outstanding->sum(fn (array $line) => round($line['outstanding'] * $line['unit_cost'], 4));
+        $outstanding = $this->toReceive($order, $limits, $date);
+        $pending = $outstanding->sum(fn (array $line) => round($line['to_receive'] * $line['unit_cost'], 4));
         $pendingMain = collect($this->mainRows($order, $outstanding->map(fn (array $line) => [
             'id' => null,
             'purchase_order_item_id' => $line['purchase_order_item_id'],
             'purchase_order_item_piece_id' => $line['purchase_order_item_piece_id'],
-            'quantity' => $line['outstanding'],
-            'weight' => round($line['outstanding'] * $line['weight_per_unit'], 4),
-        ])->values()->all(), null, false))->sum('value');
+            'quantity' => $line['to_receive'],
+            'weight' => round($line['to_receive'] * $line['weight_per_unit'], 4),
+        ])->values()->all(), null, false, $date))->sum('value');
 
         return round($receipts + $pending + $pendingMain, 4);
     }
@@ -401,9 +495,9 @@ class GoodsReceiptService
      *
      * @param  iterable<int, array<string, mixed>>  $rows
      */
-    public function documentValue(PurchaseOrder $order, iterable $rows, ?int $exceptReceiptId): float
+    public function documentValue(PurchaseOrder $order, iterable $rows, ?int $exceptReceiptId, ?string $date = null): float
     {
-        return round((float) collect($rows)->sum('total_cost') + (float) collect($this->mainRows($order, $rows, $exceptReceiptId, false))->sum('value'), 4);
+        return round((float) collect($rows)->sum('total_cost') + (float) collect($this->mainRows($order, $rows, $exceptReceiptId, false, $date))->sum('value'), 4);
     }
 
     /**
@@ -413,7 +507,7 @@ class GoodsReceiptService
      * @param  iterable<int, mixed>  $rows  سطور السند (قطعة/كمية/وزن)
      * @return array<int, array{key:StockKey, kg:float, value:float, line_id:?int}>
      */
-    private function mainRows(PurchaseOrder $order, iterable $rows, ?int $exceptReceiptId, bool $postedOnly): array
+    private function mainRows(PurchaseOrder $order, iterable $rows, ?int $exceptReceiptId, bool $postedOnly, ?string $date = null): array
     {
         $grouped = collect($rows)
             ->filter(fn ($row) => filled(data_get($row, 'purchase_order_item_piece_id')))
@@ -424,7 +518,7 @@ class GoodsReceiptService
         }
 
         $order->loadMissing(['items.product', 'items.pieces']);
-        $values = $this->lineValues($order);
+        $values = $this->lineValues($order, $date);
         $result = [];
 
         foreach ($grouped as $itemId => $itemRows) {
@@ -608,9 +702,9 @@ class GoodsReceiptService
         ];
     }
 
-    private function normalizeItems(PurchaseOrder $order, array $items, ?int $exceptReceiptId): array
+    private function normalizeItems(PurchaseOrder $order, array $items, ?int $exceptReceiptId, ?string $date = null): array
     {
-        $plan = $this->outstandingLines($order, $exceptReceiptId)->keyBy('key');
+        $plan = $this->outstandingLines($order, $exceptReceiptId, false, $date)->keyBy('key');
         $normalized = [];
 
         foreach (array_values($items) as $index => $item) {
@@ -715,14 +809,15 @@ class GoodsReceiptService
      * كلفة كل سطر من الطلبية بالعملة الاساسية (صافية بعد الخصومات وقبل الضريبة) لكمية
      * فوترته الحالية. سعر الطلبية اختياري، فالمصدر بالترتيب:
      *
-     * 1. عرض سعر الشراء المعتمد: السعر المتفق عليه مع المورد بسعر صرف العرض.
+     * 1. عرض سعر الشراء المعتمد: السعر المتفق عليه مع المورد بسعر صرف يوم الاستلام ($date،
+     *    IAS 21)، وسعر صرف العرض ان لم يُعطَ تاريخ او لم يوجد سعر يومه.
      * 2. سعر الطلبية نفسها: مبلغ السطر، او كمية فوترته × السعر لسطر وزن بلا وزن فعلي بعد.
      * 3. كلفة مؤقتة من سعر تكلفة الصنف لسطر بلا سعر؛ فاتورة الشراء تُقفل «بضاعة لم تصل
-     *    فواتيرها» بهذه القيمة وتقيّد الفرق عن سعرها الفعلي في «فروقات اسعار المشتريات».
+     *    فواتيرها» بهذه القيمة وتعيد تقييم المخزون بسعرها الفعلي (InvoiceStockService).
      *
      * @return array<int, float> مفتاحها رقم سطر الطلبية
      */
-    public function lineValues(PurchaseOrder $order): array
+    public function lineValues(PurchaseOrder $order, ?string $date = null): array
     {
         $order->loadMissing('items.product');
         $quotation = $order->purchaseQuotations()
@@ -735,7 +830,8 @@ class GoodsReceiptService
             $quoted = $quotation->items->keyBy('purchase_order_item_id');
             $linesTotal = (float) $quotation->items->sum('line_total');
             $factor = $linesTotal > 0 ? max(($linesTotal - (float) $quotation->quotation_discount) / $linesTotal, 0) : 1;
-            $rate = (float) $quotation->exchange_rate ?: 1;
+            $rate = ($date && $quotation->currency_id ? app(CurrencyExchangeRateService::class)->rateFor((int) $quotation->currency_id, $date) : null)
+                ?: ((float) $quotation->exchange_rate ?: 1);
 
             return $order->items->mapWithKeys(function (PurchaseOrderItem $item) use ($quoted, $factor, $rate) {
                 $line = $quoted->get($item->id);
@@ -774,12 +870,12 @@ class GoodsReceiptService
         return $item->invoiceQuantity() * $unitCost;
     }
 
-    private function totals(array $items, PurchaseOrder $order, ?int $exceptReceiptId): array
+    private function totals(array $items, PurchaseOrder $order, ?int $exceptReceiptId, ?string $date = null): array
     {
         return [
             'total_quantity' => round(array_sum(array_column($items, 'quantity')), 4),
             'total_weight' => round(array_sum(array_column($items, 'weight')), 4),
-            'total_cost' => $this->documentValue($order, $items, $exceptReceiptId),
+            'total_cost' => $this->documentValue($order, $items, $exceptReceiptId, $date),
         ];
     }
 

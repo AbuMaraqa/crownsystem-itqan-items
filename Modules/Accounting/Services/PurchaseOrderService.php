@@ -6,19 +6,18 @@ use DomainException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Entities\GoodsReceipt;
+use Modules\Accounting\Entities\GoodsReceiptItem;
 use Modules\Accounting\Entities\PurchaseOrder;
-use Modules\Accounting\Entities\PurchaseOrderItem;
 use Modules\Accounting\Entities\PurchaseQuotation;
 use Modules\Accounting\Enums\InventoryDocumentStatus;
 use Modules\Accounting\Enums\PurchaseOrderDeliveryType;
 use Modules\Accounting\Enums\PurchaseOrderStatus;
+use Modules\Accounting\Support\GridLine;
 use Modules\Accounting\Support\ItemsGrid;
 use Modules\Accounting\Support\ItemsGridState;
 use Modules\Accounting\Support\PurchaseOrderConsumption;
-use Modules\Accounting\Support\GridLine;
 use Modules\Accounting\Support\WeightPieces;
 use Modules\Core\Services\ReferenceNumberService;
-use Modules\Items\Entities\Product;
 use Modules\Items\Support\CategorySearch;
 
 /**
@@ -50,11 +49,14 @@ class PurchaseOrderService
 
     public function update(PurchaseOrder $order, array $data): PurchaseOrder
     {
-        if (! $order->canBeEdited()) {
-            throw new DomainException(__('Only editable purchase orders can be updated.'));
-        }
-
         return DB::transaction(function () use ($order, $data) {
+            // الحالة تُفحص بعد قفل الصف: نسخة قديمة لا تعدّل طلبية فوترت او أُلغيت.
+            $order = PurchaseOrder::query()->lockForUpdate()->findOrFail($order->id);
+
+            if (! $order->canBeEdited()) {
+                throw new DomainException(__('Only editable purchase orders can be updated.'));
+            }
+
             $items = $this->normalizeItems($data['items'] ?? []);
             $data = $this->normalizeData($data, $items);
             unset($data['reference_no'], $data['created_by'], $data['confirmed_at'], $data['received_at'], $data['invoiced_at']);
@@ -206,11 +208,13 @@ class PurchaseOrderService
 
     public function delete(PurchaseOrder $order): void
     {
-        if (! $order->canBeDeleted()) {
-            throw new DomainException(__('Only draft purchase orders can be deleted.'));
-        }
-
         DB::transaction(function () use ($order) {
+            $order = PurchaseOrder::query()->lockForUpdate()->findOrFail($order->id);
+
+            if (! $order->canBeDeleted()) {
+                throw new DomainException(__('Only draft purchase orders can be deleted.'));
+            }
+
             PurchaseOrderConsumption::for()->assertSourceKeepsTaken($order, []);
             $order->items()->delete();
             $order->delete();
@@ -348,9 +352,83 @@ class PurchaseOrderService
             ->toArray();
     }
 
+    /**
+     * سطر استُلم منه شيء (سند مرحّل او مسودة) لا يُحذف ولا يتغير صنفه ولا تقل كميته (او عدد قطعه)
+     * عن المستلم (C3): قيمة السند قُيِّدت في «بضاعة لم تصل فواتيرها» على هذا السطر، فتعديله يجعل
+     * الفاتورة تُقفل الحساب مرة ثانية.
+     *
+     * @param  array<int, array<string, mixed>>  $items
+     */
+    private function assertKeepsReceived(PurchaseOrder $order, array $items): void
+    {
+        $received = GoodsReceiptItem::query()
+            ->join(config('accounting.table_prefix').'goods_receipts as receipts', 'receipts.id', '=', 'goods_receipt_id')
+            ->where('receipts.purchase_order_id', $order->id)
+            ->whereNull('receipts.deleted_at')
+            ->where('receipts.status', '!=', InventoryDocumentStatus::CANCELLED->value())
+            ->selectRaw('purchase_order_item_id, purchase_order_item_piece_id, SUM(quantity) as quantity')
+            ->groupBy('purchase_order_item_id', 'purchase_order_item_piece_id')
+            ->get();
+
+        if ($received->isEmpty()) {
+            return;
+        }
+
+        $incoming = collect($items)->filter(fn (array $item) => filled($item['id'] ?? null))->keyBy(fn (array $item) => (int) $item['id']);
+        $saved = $order->items()->with(['product', 'pieces'])->get()->keyBy('id');
+
+        foreach ($received as $row) {
+            $line = $saved->get((int) $row->purchase_order_item_id);
+            $item = $incoming->get((int) $row->purchase_order_item_id);
+            $quantity = round((float) $row->quantity, 4);
+
+            if (! $line || $quantity <= 0) {
+                continue;
+            }
+
+            $label = $line->description ?: ($line->product?->name ?? '#'.$line->id);
+
+            if (! $item) {
+                throw new DomainException(__(':item has been received and cannot be removed from the order.', ['item' => $label]));
+            }
+
+            if ((int) ($item['product_id'] ?? 0) !== (int) $line->product_id || (int) ($item['category_finish_id'] ?? 0) !== (int) $line->category_finish_id) {
+                throw new DomainException(__(':item has been received; its item cannot be changed.', ['item' => $label]));
+            }
+
+            if ($row->purchase_order_item_piece_id) {
+                $piece = collect($item['pieces'] ?? [])->first(fn (array $piece) => (int) ($piece['id'] ?? 0) === (int) $row->purchase_order_item_piece_id);
+                $savedPiece = $line->pieces->firstWhere('id', (int) $row->purchase_order_item_piece_id);
+                $pieceLabel = $savedPiece?->description ?: $label;
+
+                if (! $piece) {
+                    throw new DomainException(__(':item has been received and cannot be removed from the order.', ['item' => $pieceLabel]));
+                }
+
+                if ((int) ($piece['product_id'] ?? 0) !== (int) $savedPiece?->product_id) {
+                    throw new DomainException(__(':item has been received; its item cannot be changed.', ['item' => $pieceLabel]));
+                }
+
+                $ordered = (float) ($piece['piece_count'] ?? 0);
+            } else {
+                // صنف رئيسي يُستلم بالكغم (بلا قطع): كمية الاستلام وزنه.
+                $isKg = $line->product && app(StockLedgerService::class)->storesByWeight($line->product);
+                $ordered = $isKg
+                    ? (float) (($item['actual_weight'] ?? 0) ?: (($item['total_weight'] ?? 0) ?: ($item['quantity'] ?? 0)))
+                    : (float) ($item['quantity'] ?? 0);
+                $pieceLabel = $label;
+            }
+
+            if ($ordered + 0.00005 < $quantity) {
+                throw new DomainException(__(':item: the quantity cannot be less than what was received (:received).', ['item' => $pieceLabel, 'received' => $quantity + 0]));
+            }
+        }
+    }
+
     private function syncItems(PurchaseOrder $order, array $items): void
     {
         PurchaseOrderConsumption::for()->assertSourceKeepsTaken($order, $items);
+        $this->assertKeepsReceived($order, $items);
 
         $incomingIds = collect($items)->pluck('id')->filter()->values();
 

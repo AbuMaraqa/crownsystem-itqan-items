@@ -175,16 +175,24 @@ class InvoiceStockFlowTest extends TestCase
         $this->assertSame(40.0, $this->balance($this->warehouseAccount()));
     }
 
-    public function test_a_draft_receipt_keeps_its_quantity_until_it_is_posted(): void
+    public function test_a_draft_receipt_holds_the_order_invoice_until_it_is_posted(): void
     {
         $product = $this->product('مسكة', 'Q3');
         $order = $this->purchaseOrder([[$product, 10, 5]]);
         $draft = $this->receive($order, [0 => 4]);
+        $invoices = app(PurchaseInvoiceService::class);
+        $invoice = $invoices->createFromOrder($order);
 
-        $this->postPurchaseInvoiceFromOrder($order);
-        $this->assertSame(6.0, app(StockLedgerService::class)->onHand($product->id));
+        // سند مسودة: لو رُحّلت الفاتورة قبله لبقيت قيمته في 2125 بلا سند يقابلها ان حُذف.
+        try {
+            $invoices->post($invoice);
+            $this->fail('An order invoice must wait for its draft receipt.');
+        } catch (DomainException) {
+            $this->assertSame(0.0, app(StockLedgerService::class)->onHand($product->id));
+        }
 
         app(GoodsReceiptService::class)->post($draft);
+        $invoices->post($invoice->refresh());
         $this->assertSame(10.0, app(StockLedgerService::class)->onHand($product->id));
         $this->assertSame(0.0, $this->balance($this->account('2125')));
     }
